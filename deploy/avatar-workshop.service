@@ -1,0 +1,32 @@
+[Unit]
+Description=Avatar Workshop marketplace
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=avatar-workshop
+StateDirectory=avatar-workshop
+StateDirectoryMode=0700
+WorkingDirectory=/opt/avatar-workshop/current
+EnvironmentFile=/etc/avatar-workshop/config.env
+EnvironmentFile=/etc/avatar-workshop/credentials.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/avatar-workshop/current/.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 18477 --no-access-log --no-server-header
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=35
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f5f1e9">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="description" content="Cortico 公益形象包工坊：发现、分享和维护社区形象包。">
+  <title>Cortico 公益形象包工坊</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Cortico 公益形象包工坊首页">
+      <img src="assets/mark.svg" alt="" width="38" height="38">
+      <span><b>Cortico</b><small>公益形象包工坊</small></span>
+    </a>
+    <button class="mobile-menu" id="menu-toggle" aria-label="打开导航" aria-expanded="false">☰</button>
+    <nav class="nav" id="main-nav" aria-label="主导航">
+      <a href="#/explore" data-nav="explore">发现作品</a>
+      <a href="#/worlds" data-nav="worlds">World 分区</a>
+      <a href="#/submit" data-nav="submit" class="auth-link">我要投稿</a>
+      <a href="#/mine" data-nav="mine" class="auth-link">我的投稿</a>
+      <a href="#/admin" data-nav="admin" class="admin-link" hidden>管理工作台</a>
+    </nav>
+    <div class="account" id="account-area"><span class="quiet">正在确认登录状态…</span></div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section id="notice" class="notice" aria-live="polite" hidden></section>
+    <div id="app-view">
+      <section class="loading-shell"><span class="spinner"></span><p>正在整理工坊…</p></section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-brand"><img src="assets/mark.svg" alt="" width="30" height="30"><b>Cortico 公益形象包工坊</b></div>
+    <div class="footer-links"><a href="#/terms">使用条款</a><a href="#/worlds">分区与制作规范</a><a href="#/explore">作品目录</a></div>
+    <p>社区作品由创作者提交并维护。请尊重来源、授权与原作者的劳动。</p>
+  </footer>
+
+  <dialog id="message-dialog" class="dialog">
+    <div class="dialog-head"><h2 id="dialog-title">提示</h2><button type="button" class="icon-button" data-close-dialog aria-label="关闭">×</button></div>
+    <div id="dialog-body" class="dialog-body"></div>
+    <div class="dialog-actions"><button type="button" class="button button-dark" data-close-dialog>知道了</button></div>
+  </dialog>
+</body>
+</html>
