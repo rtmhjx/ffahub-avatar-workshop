@@ -31,6 +31,16 @@ def initialize():
         c.executescript("""
         CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
             role TEXT NOT NULL CHECK(role IN ('member','admin')));
+        -- The 0.1 users.role constraint remains intact. Old services see reviewers as
+        -- members. Any explicit role write by an old service clears the extra grant.
+        CREATE TABLE IF NOT EXISTS reviewer_grants(
+            user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
+        CREATE TRIGGER IF NOT EXISTS reset_reviewer_grant AFTER UPDATE OF role ON users
+            BEGIN DELETE FROM reviewer_grants WHERE user_id=NEW.id; END;
+        CREATE VIEW IF NOT EXISTS workshop_users AS
+            SELECT u.id,u.name,u.kind,CASE WHEN u.role='admin' THEN 'admin'
+                WHEN r.user_id IS NOT NULL THEN 'reviewer' ELSE 'member' END AS role
+            FROM users u LEFT JOIN reviewer_grants r ON r.user_id=u.id;
         CREATE TABLE IF NOT EXISTS worlds(id TEXT PRIMARY KEY, name TEXT NOT NULL, spec TEXT NOT NULL,
             workflow TEXT NOT NULL, owner_id TEXT REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS packs(id TEXT PRIMARY KEY,title TEXT NOT NULL,description TEXT NOT NULL,
@@ -81,7 +91,7 @@ def identity(request, *, for_upload=False):
             name=excluded.name WHERE users.kind=excluded.kind AND users.name!=excluded.name
             AND (excluded.name!=excluded.id OR users.name=users.id)""",
                   (profile["id"],profile["name"],profile["kind"],role))
-        user = dict(c.execute("SELECT * FROM users WHERE id=?", (profile["id"],)).fetchone())
+        user = dict(c.execute("SELECT * FROM workshop_users WHERE id=?", (profile["id"],)).fetchone())
         if user["kind"] != profile["kind"]:
             raise HTTPException(403, "FFA 主体类型不一致")
         if role == "admin" and user["role"] != "admin":
@@ -102,6 +112,33 @@ def current_user(request, *, for_upload=False):
 
 def upload_user(request):
     return current_user(request, for_upload=True)
+
+
+def current_role(conn, subject):
+    # Read live grants. Neither browser sessions nor installation tokens embed a local role.
+    row = conn.execute("SELECT role FROM workshop_users WHERE id=? AND kind='bot'", (subject,)).fetchone()
+    return row[0] if row else None
+
+
+def require_review_staff(conn, user):
+    role = current_role(conn, user["id"])
+    if role not in ("admin", "reviewer"):
+        raise HTTPException(403, "需要工坊审核员或管理员权限")
+    return role
+
+
+def can_review(role, subject, row):
+    return row["status"] == "pending" and (
+        role == "admin" or (role == "reviewer" and row["author_id"] != subject)
+    )
+
+
+def can_read_pack(role, subject, row):
+    return row["status"] == "approved" or (
+        row["status"] != "deleted" and (
+            row["author_id"] == subject or role == "admin" or can_review(role, subject, row)
+        )
+    )
 
 
 def require_admin(conn, user):

@@ -47,8 +47,9 @@ def period_start(period, now=None):
 
 def visible(c, pack_id, user, public_only=False):
     row = c.execute("SELECT * FROM packs WHERE id=?", (pack_id,)).fetchone()
-    if row and (row["status"] == "approved" or (not public_only and row["status"] != "deleted"
-               and (row["author_id"] == user["id"] or user["role"] == "admin"))):
+    if row and (row["status"] == "approved" or (
+        not public_only and db.can_read_pack(db.current_role(c,user["id"]),user["id"],row)
+    )):
         return row
     raise HTTPException(404, "作品不存在或尚未公开")
 
@@ -123,7 +124,9 @@ def mine(user: User, limit: Limit=24, offset: Offset=0):
 @router.get("/admin/queue")
 def queue(user: User, limit: Limit=24, offset: Offset=0):
     with db.connect() as c:
-        db.require_admin(c,user)
+        role = db.require_review_staff(c,user)
+        if role == "reviewer":
+            return listing(c,user,["p.status='pending'","p.author_id!=?"],[user["id"]],limit,offset)
         return listing(c,user,["p.status='pending'"],[],limit,offset)
 
 
@@ -132,7 +135,7 @@ def detail(pid: str, user: User):
     with db.connect() as c:
         row = visible(c,pid,user)
         result = pack(c,row,user)
-        if row["status"] == "pending" and user["role"] == "admin":
+        if db.can_review(db.current_role(c,user["id"]),user["id"],row):
             result["reviewItems"] = media.review_items(c,pid)
         return result
 
@@ -151,10 +154,13 @@ def review(pid: str, payload: Review, user: User):
         raise HTTPException(422,"请说明退回理由")
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
-        db.require_admin(c,user)
+        role = db.require_review_staff(c,user)
+        row = c.execute("SELECT status,author_id FROM packs WHERE id=? AND status='pending'", (pid,)).fetchone()
+        if not row:
+            raise HTTPException(409, "投稿不存在或已经处理")
+        if not db.can_review(role,user["id"],row):
+            raise HTTPException(403, "审核员不能审核自己的投稿")
         if status == "approved":
-            if not c.execute("SELECT 1 FROM packs WHERE id=? AND status='pending'", (pid,)).fetchone():
-                raise HTTPException(409, "投稿不存在或已经处理")
             required = {item["id"] for item in media.review_items(c,pid)}
             if set(payload.reviewed) != required:
                 raise HTTPException(422, "请逐项检查预览图、归档内容与授权后再公开")
@@ -225,13 +231,14 @@ def guide(wid: Annotated[str,Path(pattern=r"^[a-z0-9][a-z0-9_.-]{0,99}$")], payl
 def users(user: User, q: str="",limit: Limit=24,offset: Offset=0):
     with db.connect() as c:
         db.require_admin(c,user)
-        expr = "FROM users WHERE kind='bot' AND instr(lower(name||' '||id),lower(?))"
+        expr = "FROM workshop_users WHERE kind='bot' AND instr(lower(name||' '||id),lower(?))"
         return {"total":c.execute("SELECT count(*) "+expr,(q,)).fetchone()[0],
                 "items":[dict(r) for r in c.execute("SELECT * "+expr+" ORDER BY role,name,id LIMIT ? OFFSET ?",(q,limit,offset))]}
 
 
 class Role(BaseModel):
-    role: Literal["admin","member"]
+    role: Literal["admin","reviewer","member"]
+    confirmAdmin: bool = Field(default=False, strict=True)
 
 
 @router.put("/admin/users/{subject}/role")
@@ -239,13 +246,22 @@ def set_role(subject: str, payload: Role, user: User):
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         db.require_admin(c,user)
-        target = c.execute("SELECT * FROM users WHERE id=? AND kind='bot'",(subject,)).fetchone()
+        target = c.execute("SELECT * FROM workshop_users WHERE id=? AND kind='bot'",(subject,)).fetchone()
         if not target:
             raise HTTPException(404,"主体尚未在工坊登记")
-        if target["role"] == "admin" and payload.role == "member" and c.execute(
+        if payload.role == "admin" and target["role"] != "admin" and not payload.confirmAdmin:
+            raise HTTPException(422,"授予完整管理员权限需要额外明确确认")
+        if target["role"] == "admin" and payload.role != "admin" and c.execute(
             "SELECT count(*) FROM users WHERE kind='bot' AND role='admin'").fetchone()[0] <= 1:
             raise HTTPException(409,"需保留至少一位管理员")
-        c.execute("UPDATE users SET role=? WHERE id=?",(payload.role,subject))
+        base = "admin" if payload.role == "admin" else "member"
+        c.execute("UPDATE users SET role=? WHERE id=?",(base,subject))
+        if payload.role == "reviewer":
+            c.execute("INSERT INTO reviewer_grants(user_id) VALUES(?)",(subject,))
+        if target["role"] in ("reviewer","admin") and payload.role != "admin" and payload.role != target["role"]:
+            # Terminate private review transfers on downgrade, including a fast revoke/regrant.
+            c.execute("""DELETE FROM media_streams WHERE user_id=? AND pack_id IN
+                (SELECT id FROM packs WHERE status!='approved' AND author_id!=?)""",(subject,subject))
         audit(c,user,"set-role",subject,payload.role)
         return {**dict(target),"role":payload.role}
 

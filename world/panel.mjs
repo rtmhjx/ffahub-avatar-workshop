@@ -432,9 +432,30 @@ const marketView = {
           if (!alive()) throw Error("面板已关闭");
           return v;
         };
+        const isAdmin = () => s.user?.role === "admin";
+        const canReview = () => isAdmin() || s.user?.role === "reviewer";
+        const reviewable = (p) =>
+          p?.status === "pending" &&
+          (isAdmin() ||
+            (canReview() && p.author?.id && p.author.id !== s.user.id));
+        const deskTitle = () => (isAdmin() ? "超级管理员工作台" : "审核工作台");
         const market = async (action, input = {}) => {
           if (!s.scope) throw Error("没有可用的 Bot 配对身份");
-          return invoke("marketAction", [s.scope, action, input]);
+          try {
+            return await invoke("marketAction", [s.scope, action, input]);
+          } catch (error) {
+            // A rejected privileged request may indicate a role change. Clear
+            // the old view now instead of waiting for the next identity poll.
+            if (
+              alive() &&
+              canReview() &&
+              (s.page === "review" ||
+                s.page === "admin" ||
+                action === "deleteComment")
+            )
+              await ctx.refreshIdentity();
+            throw error;
+          }
         };
         const binary = async (n, a) => {
           if (!alive()) throw Error("面板已关闭");
@@ -478,7 +499,7 @@ const marketView = {
           `<div class="pager"><button class="btn alt sm" data-act="${a}" data-page-no="${p - 1}" ${p <= 0 ? "disabled" : ""}>上一页</button><span>${p + 1} / ${Math.max(1, Math.ceil(total / PAGE))} · ${total} 项</span><button class="btn alt sm" data-act="${a}" data-page-no="${p + 1}" ${p + 1 >= Math.ceil(total / PAGE) ? "disabled" : ""}>下一页</button></div>`;
         const shell = () => {
           if (!host.querySelector(".content"))
-            host.innerHTML = `<header class="top"><nav class="nav" aria-label="形象包工坊">${[["explore", "发现作品"], ["worlds", "制作教程"], ["submit", "我要投稿"], ["mine", "我的投稿"], ...(s.user?.role === "admin" ? [["admin", "管理工作台"]] : [])].map(([p, t]) => `<button data-page="${p}" aria-current="${s.page === p}">${t}</button>`).join("")}</nav><div class="identity">${s.user ? `<span title="${esc(s.user.id)}">Bot · ${esc(s.user.name)}</span><button class="link" data-act="bot-unbind">断开本机连接</button>` : "未配对 Bot"}</div></header><main class="main"><div class="notices"></div><div class="content"></div></main><footer class="footer"><span>公益形象包工坊 · 免费分享</span><button class="link" data-page="terms">使用条款</button></footer>`;
+            host.innerHTML = `<header class="top"><nav class="nav" aria-label="形象包工坊">${[["explore", "发现作品"], ["worlds", "制作教程"], ["submit", "我要投稿"], ["mine", "我的投稿"], ...(canReview() ? [["admin", deskTitle()]] : [])].map(([p, t]) => `<button data-page="${p}" aria-current="${s.page === p}">${t}</button>`).join("")}</nav><div class="identity">${s.user ? `<span title="${esc(s.user.id)}">Bot · ${esc(s.user.name)}</span><button class="link" data-act="bot-unbind">断开本机连接</button>` : "未配对 Bot"}</div></header><main class="main"><div class="notices"></div><div class="content"></div></main><footer class="footer"><span>公益形象包工坊 · 免费分享</span><button class="link" data-page="terms">使用条款</button></footer>`;
         };
         const page = (p) => {
           if (p !== "submit" && s.page === "submit") clearDraft();
@@ -757,8 +778,7 @@ const marketView = {
           const owner = s.user?.id === p.author?.id,
             canSee =
               p.status === "approved" ||
-              (p.status === "pending" && owner) ||
-              s.user?.role === "admin",
+              (p.status === "pending" && (owner || canReview())),
             interact = p.status === "approved",
             n = canSee ? Math.min(9, Number(p.previewCount || 0)) : 0;
           content().innerHTML = `<div class="actions"><button class="link" data-page="explore">← 返回目录</button>${badge(p.status)}</div><div class="layout"><section class="panel"><div class="detailcover">${n ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("暂无可用预览", "")}</div><div class="thumbs">${Array.from({ length: n }, (_, i) => `<button class="thumb" data-preview="${i}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h1 class="title">${esc(p.title)}</h1><div class="kv">原作者：<b>${esc(p.originalAuthor || "未登记")}</b></div><div class="meta"><span>投稿 Bot</span><button class="link" data-filter="author" data-name="${esc(p.author?.name || "")}" data-value="${esc(p.author?.id || "")}">${esc(p.author?.name || "未知作者")}</button><span>${date(p.createdAt)}</span></div><p class="desc">${esc(p.description || "暂无简介")}</p><div class="chips">${(p.worlds || []).map((w) => `<button class="chip" data-filter="world" data-value="${esc(w.id)}">${esc(w.name)}</button>`).join("")}${(p.tags || []).map((t) => `<button class="chip" data-filter="tag" data-value="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside><section class="panel"><h3>获取这份作品</h3><div class="kv">文件：<b>${esc(p.archiveName || "作品压缩包")}</b></div><div class="kv">大小：<b>${size(p.archiveSize)}</b></div>${canSee ? `<button class="btn" data-act="download">↓ 获取 ZIP</button>` : `<p class="help">当前状态不可获取文件。</p>`}${interact ? `<button class="btn alt" data-act="like-pack">${p.liked ? "♥ 已喜欢" : "♡ 喜欢"} · ${Number(p.likes || 0)}</button>` : ""}</section><section class="panel mt"><h3>作品信息</h3><div class="kv">作品编号：<b>${esc(p.id)}</b></div><div class="kv">投稿 Bot ID：<b>${esc(p.author?.id || "")}</b></div></section></aside></div>${interact ? `<section class="panel mt"><h3>作品交流 <small id="comment-count"></small></h3><form class="field" data-form="comment"><textarea name="body" maxlength="2000" required placeholder="写下具体、有帮助的反馈…"></textarea><button class="btn">发表评论</button></form><div id="comments">${loading()}</div><div id="comments-more"></div></section>` : canSee ? `<section class="panel"><p class="help">待审核作品不开放公开评论与点赞。</p></section>` : ""}`;
@@ -810,7 +830,7 @@ const marketView = {
             rows
               .map(
                 (c) =>
-                  `<article class="comment"><div class="commenthead"><b>${esc(c.author?.name || "未知用户")}</b><span>${date(c.createdAt)}</span></div><p class="commentbody">${c.deleted ? "此评论已由管理员删除。" : esc(c.body)}</p><div class="actions"><button class="link" data-like-comment="${esc(c.id)}">${c.liked ? "♥" : "♡"} ${Number(c.likes || 0)}</button>${!c.deleted ? `<button class="link" data-reply="${esc(c.id)}">回复</button>` : ""}${s.user?.role === "admin" && !c.deleted ? `<button class="link" data-delete-comment="${esc(c.id)}">删除</button>` : ""}</div><div data-reply-slot="${esc(c.id)}"></div>${map.get(c.id)?.length ? `<div class="replies">${draw(map.get(c.id))}</div>` : ""}</article>`,
+                  `<article class="comment"><div class="commenthead"><b>${esc(c.author?.name || "未知用户")}</b><span>${date(c.createdAt)}</span></div><p class="commentbody">${c.deleted ? "此评论已由超级管理员删除。" : esc(c.body)}</p><div class="actions"><button class="link" data-like-comment="${esc(c.id)}">${c.liked ? "♥" : "♡"} ${Number(c.likes || 0)}</button>${!c.deleted ? `<button class="link" data-reply="${esc(c.id)}">回复</button>` : ""}${isAdmin() && !c.deleted ? `<button class="link" data-delete-comment="${esc(c.id)}">删除</button>` : ""}</div><div data-reply-slot="${esc(c.id)}"></div>${map.get(c.id)?.length ? `<div class="replies">${draw(map.get(c.id))}</div>` : ""}</article>`,
               )
               .join("");
           el.innerHTML = (map.get("root") || []).length
@@ -889,7 +909,7 @@ const marketView = {
         };
         const renderWorlds = async () => {
           const token = s.seq;
-          content().innerHTML = `${head("WORLD DIRECTORY", "World 规范与制作教程", "分区归属由管理员登记，登记负责人可以维护自己的规范与教程。")}<div id="world-list">${loading()}</div>`;
+          content().innerHTML = `${head("WORLD DIRECTORY", "World 规范与制作教程", "分区归属由超级管理员登记，登记负责人可以维护自己的规范与教程。")}<div id="world-list">${loading()}</div>`;
           try {
             const d = await market("worlds");
             if (token !== s.seq) return;
@@ -1358,17 +1378,44 @@ const marketView = {
         const renderTerms = () => {
           content().innerHTML = `${head("", "工坊使用与投稿协议", "版本 " + WORKSHOP_TERMS_VERSION)}<section class="panel cw-terms-page">${termsBody()}</section>`;
         };
+        const roleName = (role) =>
+          ({ member: "普通成员", reviewer: "审核员", admin: "超级管理员" })[
+            role
+          ] || "未知角色";
+        const roleRow = (u) => {
+          const button = (target, label) =>
+            `<button class="btn ${target === "admin" ? "danger" : "alt"} sm" data-role-id="${esc(u.id)}" data-role-name="${esc(u.name)}" data-role="${esc(u.role)}" data-target-role="${target}">${label}</button>`;
+          let controls = "";
+          if (u.kind === "bot") {
+            if (u.role === "admin")
+              controls =
+                button("reviewer", "降为审核员") +
+                button("member", "撤销全部管理权限");
+            else if (["member", "reviewer"].includes(u.role)) {
+              controls =
+                u.role === "member"
+                  ? button("reviewer", "授予审核员")
+                  : button("member", "撤销审核员");
+              controls += `<details><summary>高级权限</summary>${button("admin", "提升为超级管理员")}</details>`;
+            }
+          }
+          return `<div class="row"><div class="rowmain"><b>${esc(u.name)} · ${u.kind === "bot" ? "Bot" : "用户"}</b><small>${esc(u.id)} · ${roleName(u.role)}</small></div>${controls}</div>`;
+        };
         const renderAdmin = async () => {
-          if (s.user?.role !== "admin") {
-            content().innerHTML = `${head("STEWARD DESK", "管理工作台")}<div class="error">当前账号没有管理员权限。</div>`;
+          if (!canReview()) {
+            content().innerHTML =
+              '<div class="error">当前 Bot 没有审核权限。</div>';
             return;
           }
-          content().innerHTML = `${head("STEWARD DESK", "管理工作台", "审核投稿、维护讨论秩序及账号权限。")}<div class="tabs">${[
-            ["queue", "待审核"],
-            ["published", "公开作品"],
-            ["users", "账号与 Bot"],
-            ["worlds", "World 维护"],
-          ]
+          if (!isAdmin()) s.adminTab = "queue";
+          const tabs = [["queue", "待审核"]];
+          if (isAdmin())
+            tabs.push(
+              ["published", "公开作品"],
+              ["users", "账号与 Bot"],
+              ["worlds", "World 维护"],
+            );
+          content().innerHTML = `${head("", deskTitle(), isAdmin() ? "审核投稿，维护公开作品、讨论、账号权限与 World。" : "审核员可核对、通过或退回他人的待审投稿。自己的作品须由其他人审核。")}<div class="tabs">${tabs
             .map(
               ([k, v]) =>
                 `<button class="tab" data-tab="${k}" aria-current="${s.adminTab === k}">${v}</button>`,
@@ -1379,7 +1426,8 @@ const marketView = {
         const loadAdmin = async () => {
           const token = s.seq,
             el = $q("#admin-body");
-          if (!el) return;
+          if (!el || !canReview() || (!isAdmin() && s.adminTab !== "queue"))
+            return;
           el.innerHTML = loading();
           try {
             if (s.adminTab === "queue" || s.adminTab === "published") {
@@ -1405,7 +1453,7 @@ const marketView = {
                 ? items
                     .map(
                       (p) =>
-                        `<div class="row"><div class="rowmain"><b>${esc(p.title)}</b><small>${esc(p.author?.name || "")} · ${esc(p.id)}</small></div>${q ? `<button class="btn alt sm" data-review="${esc(p.id)}">核看详情</button>` : `<button class="btn danger sm" data-remove="${esc(p.id)}">下架</button>`}</div>`,
+                        `<div class="row"><div class="rowmain"><b>${esc(p.title)}</b><small>${esc(p.author?.name || "")} · ${esc(p.id)}</small></div>${q ? `<button class="btn alt sm" data-review="${esc(p.id)}" ${reviewable(p) ? "" : "disabled"}>${reviewable(p) ? "核看详情" : p.author?.id === s.user.id ? "不可自审" : "暂不可审核"}</button>` : `<button class="btn danger sm" data-remove="${esc(p.id)}">下架</button>`}</div>`,
                     )
                     .join("")
                 : empty(q ? "审核队列为空" : "暂无公开作品", "");
@@ -1427,7 +1475,7 @@ const marketView = {
                 s.usersPage = Math.max(0, Math.ceil(total / PAGE) - 1);
                 return loadAdmin();
               }
-              el.innerHTML = `<form class="toolbar" data-form="users"><div class="field"><label>搜索已登记主体</label><input name="q" value="${esc(s.usersQ)}" placeholder="名称或 ID"></div><div class="field"><label>&nbsp;</label><button class="btn">搜索</button></div></form>${items.length ? items.map((u) => `<div class="row"><div class="rowmain"><b>${esc(u.name)} · ${u.kind === "bot" ? "Bot" : "用户"}</b><small>${esc(u.id)} · ${esc(u.role)}</small></div><button class="btn alt sm" data-role-id="${esc(u.id)}" data-role="${esc(u.role)}">${u.role === "admin" ? "撤销管理员" : "设为管理员"}</button></div>`).join("") : empty("没有匹配账号", "没有找到符合条件的已登记主体。")}${pager(s.usersPage, total, "users-page")}`;
+              el.innerHTML = `<form class="toolbar" data-form="users"><div class="field"><label>搜索已登记主体</label><input name="q" value="${esc(s.usersQ)}" placeholder="名称或 ID"></div><div class="field"><label>&nbsp;</label><button class="btn">搜索</button></div></form><p class="help">一般审核工作请授予审核员。超级管理员还可删评、下架、维护分区和任免其他账号。</p>${items.length ? items.map(roleRow).join("") : empty("没有匹配账号", "没有找到符合条件的已登记主体。")}${pager(s.usersPage, total, "users-page")}`;
             } else {
               const d = await market("worlds");
               if (token !== s.seq) return;
@@ -1472,15 +1520,40 @@ const marketView = {
             }
           });
         };
+        // Older markets do not accept or return review item IDs.
+        const reviewChecks = (p) =>
+          p.reviewItems?.length
+            ? p.reviewItems
+            : [
+                { id: "gallery", label: "已核对每张预览图与封面" },
+                { id: "archive", label: "已核对 ZIP 文件、内容和目标 World" },
+                { id: "rights", label: "已核对署名、来源、再分发许可与限制" },
+              ];
         const reviewDetail = async (id) => {
+          if (!canReview()) return;
           const token = ++s.seq;
           s.page = "review";
+          revoke();
+          s.reviewPack = null;
           content().innerHTML = loading("正在读取待审作品…");
           try {
             const p = await market("pack", { id });
             if (token !== s.seq) return;
+            if (!reviewable(p)) {
+              content().innerHTML = `<button class="link" data-act="review-back">← 返回审核队列</button>${empty("无法审核这份投稿", p.author?.id === s.user.id ? "审核员不能处理自己的投稿。" : "请刷新队列，检查作品状态或审核权限。")}`;
+              return;
+            }
             s.reviewPack = p;
-            content().innerHTML = `<div class="actions"><button class="link" data-act="review-back">← 返回审核队列</button>${badge(p.status)}<button class="btn alt" data-review-archive="${esc(p.id)}">下载待审 ZIP</button></div>${head("REVIEW", "审核核对", "通过前请逐项核对服务端提供的审核项目。")}<div class="layout"><section class="panel"><div class="detailcover">${p.previewCount ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("没有预览", "")}</div><div class="thumbs">${Array.from({ length: Math.min(9, Number(p.previewCount || 0)) }, (_, i) => `<button class="thumb" data-preview="${i}" aria-label="查看预览 ${i + 1}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h2 class="title">${esc(p.title)}</h2><p class="desc">${esc(p.description || "")}</p><div class="kv">原作者：<b>${esc(p.originalAuthor || "未填写")}</b></div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="chips">${(p.worlds || []).map((w) => `<span class="chip">${esc(w.name)}</span>`).join("")}${(p.tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div><div class="kv">ZIP：<b>${esc(p.archiveName || "")}</b> · ${size(p.archiveSize)}</div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside class="panel"><h3>审核项目</h3><form class="field" data-form="review">${(p.reviewItems || []).map((x) => `<label><input type="checkbox" name="reviewed" value="${esc(x.id)}"> ${esc(x.label || x.name || x.id)}</label>`).join("") || "服务端未提供审核清单。"}<label>退回理由（退回必填）</label><textarea name="reason"></textarea><div class="actions"><button class="btn" type="button" data-act="review-approve">核对完成并通过</button><button class="btn danger" type="button" data-act="review-reject">退回投稿</button></div></form></aside></div>`;
+            content().innerHTML = `<div class="actions"><button class="link" data-act="review-back">← 返回审核队列</button>${badge(p.status)}<button class="btn alt" data-review-archive="${esc(p.id)}">下载待审 ZIP</button></div>${head("REVIEW", "审核核对", p.reviewItems?.length ? "通过前请逐项核对服务端提供的审核项目。" : "旧版工坊未提供逐项清单。请人工核对下列项目，权利不清或材料不足时退回。")}<div class="layout"><section class="panel"><div class="detailcover">${p.previewCount ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("没有预览", "")}</div><div class="thumbs">${Array.from({ length: Math.min(9, Number(p.previewCount || 0)) }, (_, i) => `<button class="thumb" data-preview="${i}" aria-label="查看预览 ${i + 1}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h2 class="title">${esc(p.title)}</h2><div class="kv">投稿主体：<b>${esc(p.author?.name || "")} · ${esc(p.author?.id || "")}</b></div><p class="desc">${esc(p.description || "")}</p><div class="kv">原作者：<b>${esc(p.originalAuthor || "未填写")}</b></div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="chips">${(p.worlds || []).map((w) => `<span class="chip">${esc(w.name)}</span>`).join("")}${(p.tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div><div class="kv">ZIP：<b>${esc(p.archiveName || "")}</b> · ${size(p.archiveSize)}</div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside class="panel"><h3>审核项目</h3><form class="field" data-form="review">${reviewChecks(
+              p,
+            )
+              .map(
+                (x) =>
+                  `<label><input type="checkbox" name="reviewed" value="${esc(x.id)}"> ${esc(x.label || x.name || x.id)}</label>`,
+              )
+              .join(
+                "",
+              )}<label>退回理由（退回必填）</label><textarea name="reason"></textarea><div class="actions"><button class="btn" type="button" data-act="review-approve">核对完成并通过</button><button class="btn danger" type="button" data-act="review-reject">退回投稿</button></div></form></aside></div>`;
             wireGallery(p, token);
           } catch (e) {
             if (token === s.seq) content().innerHTML = fail(e);
@@ -1489,7 +1562,7 @@ const marketView = {
         const review = async (decision) => {
           const p = s.reviewPack,
             f = content().querySelector('[data-form="review"]');
-          if (!p || !f) return;
+          if (!reviewable(p) || !f || s.page !== "review") return;
           const reason = f.elements.reason.value.trim(),
             reviewed = [...f.querySelectorAll('[name="reviewed"]:checked')].map(
               (x) => x.value,
@@ -1500,7 +1573,7 @@ const marketView = {
           }
           if (
             decision === "approve" &&
-            (p.reviewItems || []).some((x) => !reviewed.includes(String(x.id)))
+            reviewChecks(p).some((x) => !reviewed.includes(String(x.id)))
           ) {
             note("请先勾选全部审核项目。", "error");
             return;
@@ -1508,9 +1581,16 @@ const marketView = {
           const token = s.seq;
           f.querySelectorAll("button").forEach((b) => (b.disabled = true));
           try {
-            await market("review", { id: p.id, decision, reason, reviewed });
+            await market("review", {
+              id: p.id,
+              decision,
+              reason,
+              ...(p.reviewItems?.length ? { reviewed } : {}),
+            });
             if (token !== s.seq || !alive()) return;
             note(decision === "approve" ? "作品已通过审核。" : "作品已退回。");
+            revoke();
+            s.reviewPack = null;
             s.page = "admin";
             s.adminTab = "queue";
             s.seq++;
@@ -1699,11 +1779,18 @@ const marketView = {
             return;
           }
           if (b.dataset.tab) {
+            if (!canReview() || (!isAdmin() && b.dataset.tab !== "queue"))
+              return;
             s.adminTab = b.dataset.tab;
             renderAdmin();
             return;
           }
           if (b.dataset.reviewArchive) {
+            if (
+              !reviewable(s.reviewPack) ||
+              b.dataset.reviewArchive !== s.reviewPack.id
+            )
+              return;
             await download(b.dataset.reviewArchive);
             return;
           }
@@ -1712,6 +1799,7 @@ const marketView = {
             return;
           }
           if (b.dataset.remove) {
+            if (!isAdmin()) return;
             if (confirm("确认下架这份作品？"))
               try {
                 await market("removePack", { id: b.dataset.remove });
@@ -1723,20 +1811,43 @@ const marketView = {
             return;
           }
           if (b.dataset.roleId) {
+            const { roleId: id, roleName: name, targetRole: role } = b.dataset;
+            if (!isAdmin() || !["admin", "reviewer", "member"].includes(role))
+              return;
+            const target = `${name}（${id}）`;
+            if (
+              !doc.defaultView.confirm(
+                `确认将 ${target} 的角色从${roleName(b.dataset.role)}改为${roleName(role)}？`,
+              )
+            )
+              return;
+            if (
+              role === "admin" &&
+              !doc.defaultView.confirm(
+                `再次确认授予 ${target} 超级管理员权限？该 Bot 将能任免其他账号、下架作品、删除评论并管理 World。普通审核只需审核员权限。`,
+              )
+            )
+              return;
+            b.disabled = true;
             try {
               await market("setRole", {
-                id: b.dataset.roleId,
-                role: b.dataset.role === "admin" ? "member" : "admin",
+                id,
+                role,
+                ...(role === "admin" ? { confirmAdmin: true } : {}),
               });
               await ctx.refreshIdentity();
+              if (!alive()) return;
               note("权限已更新。");
               loadAdmin();
             } catch (x) {
-              note(err(x), "error");
+              if (alive()) note(err(x), "error");
+            } finally {
+              b.disabled = false;
             }
             return;
           }
           if (b.dataset.world) {
+            if (!isAdmin()) return;
             editWorld(s.worlds.find((x) => x.id === b.dataset.world));
             return;
           }
@@ -1790,6 +1901,7 @@ const marketView = {
             return;
           }
           if (b.dataset.deleteComment) {
+            if (!isAdmin()) return;
             try {
               await market("deleteComment", { id: b.dataset.deleteComment });
               await loadComments(s.detailId, s.seq, false);
@@ -1840,12 +1952,11 @@ const marketView = {
           } else if (a === "comments-more")
             loadComments(s.detailId, s.seq, true);
           else if (a === "review-back") {
-            s.page = "admin";
-            s.seq++;
-            renderAdmin();
+            s.reviewPack = null;
+            page("admin");
           } else if (a === "review-approve") review("approve");
           else if (a === "review-reject") review("reject");
-          else if (a === "world-new") editWorld();
+          else if (a === "world-new" && isAdmin()) editWorld();
           else if (a === "world-cancel") b.closest(".panel")?.remove();
           else if (a === "draft-clear") {
             clearDraft();

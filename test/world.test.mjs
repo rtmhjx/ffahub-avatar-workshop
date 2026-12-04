@@ -256,7 +256,15 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   await as('fixture-admin');
   assert.equal((await action('deleteComment',{id:comment.id})).ok,true);
   assert.equal((await action('users',{q:'test-bot'})).total,1);
-  assert.equal((await action('setRole',{id:'test-bot',role:'admin'})).role,'admin');
+  assert.equal((await action('setRole',{id:'test-bot',role:'reviewer'})).role,'reviewer');
+  await as('fixture-bot');
+  assert.ok(Array.isArray((await action('queue')).items));
+  await assert.rejects(action('users'),/403/);
+  await assert.rejects(action('setRole',{id:'test-bot',role:'admin',confirmAdmin:true}),/403/);
+  await assert.rejects(action('removePack',{id:packId}),/403/);
+  await as('fixture-admin');
+  await assert.rejects(action('setRole',{id:'test-bot',role:'admin'}),/单独确认/);
+  assert.equal((await action('setRole',{id:'test-bot',role:'admin',confirmAdmin:true})).role,'admin');
   assert.equal((await action('setRole',{id:'test-bot',role:'member'})).role,'member');
   assert.equal((await action('saveWorld',{id:'my.avatar',name:'My avatar',spec:'Format',workflow:'Create',ownerId:'test-bot'})).ownerId,'test-bot');
   await as('fixture-bot');

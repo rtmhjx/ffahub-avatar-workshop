@@ -25,7 +25,10 @@ export function marketAction(api,action,input={}) {
     case 'review': return write('admin/packs/'+id()+'/review','POST',['decision','reason','reviewed']);
     case 'removePack': return write('admin/packs/'+id(),'DELETE');
     case 'users': return api.json(withQuery('admin/users',input,['q',...paging]));
-    case 'setRole': return write('admin/users/'+id()+'/role','PUT',['role']);
+    case 'setRole':
+      if (!['member','reviewer','admin'].includes(input.role)) throw Error('未知的工坊角色');
+      if (input.role==='admin' && input.confirmAdmin!==true) throw Error('请单独确认超级管理员授权');
+      return write('admin/users/'+id()+'/role','PUT',input.role==='admin'?['role','confirmAdmin']:['role']);
     case 'saveWorld': return write('worlds/'+id(),'PUT',['name','spec','workflow','ownerId']);
     default: throw Error('工坊不支持此操作');
   }

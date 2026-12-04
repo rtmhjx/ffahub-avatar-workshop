@@ -126,3 +126,74 @@ test(
     assert.match(panelText(), /当前结果3/);
   },
 );
+
+test(
+  "legacy review checks stay local and own submissions are never actionable by a reviewer",
+  {
+    skip: !process.env.WORKSHOP_TEST_JSDOM,
+    timeout: 15000,
+  },
+  async (t) => {
+    const { JSDOM } = createRequire(import.meta.url)(
+      process.env.WORKSHOP_TEST_JSDOM,
+    );
+    const dom = new JSDOM("<main></main>", { pretendToBeVisual: true });
+    const root = dom.window.document.querySelector("main");
+    const user = { id: "staff", kind: "bot", role: "reviewer", name: "审核员" };
+    const pending = {
+      id: "other",
+      author: { id: "creator" },
+      title: "旧稿",
+      status: "pending",
+      previewCount: 0,
+    };
+    const own = { ...pending, id: "own", author: user };
+    const received = [];
+    const handle = await panel.panels.market.mount({
+      root,
+      invoke: async (method, args) => {
+        if (method === "marketState") return { user, scopeId: "s" };
+        const [, action, body] = args;
+        if (action === "queue") return { items: [pending, own], total: 2 };
+        if (action === "pack") return body.id === "own" ? own : pending;
+        if (action === "review") {
+          received.push(body);
+          return { ok: true };
+        }
+        return { items: [], total: 0 };
+      },
+    });
+    t.after(() => {
+      handle.unmount();
+      dom.window.close();
+    });
+    const shadow = root.firstElementChild.shadowRoot;
+    const q = (selector) => shadow.querySelector(selector);
+    q('[data-page="admin"]').click();
+    await waitFor(() => q('[data-review="other"]'));
+    const blocked = q('[data-review="own"]');
+    assert.ok(blocked.disabled);
+    // Re-check detail identity even when an old queue entry looks actionable.
+    blocked.disabled = false;
+    blocked.click();
+    await waitFor(() => q('[data-act="review-back"]'));
+    assert.equal(q('[data-act="review-reject"]'), null);
+    q('[data-act="review-back"]').click();
+    await waitFor(() => q('[data-review="other"]'));
+    q('[data-review="other"]').click();
+    await waitFor(() => q('[data-act="review-approve"]'));
+    const approve = q('[data-act="review-approve"]');
+    approve.click();
+    assert.equal(received.length, 0);
+    const checks = shadow.querySelectorAll("[name=reviewed]");
+    assert.equal(checks.length, 3);
+    for (const box of checks) box.click();
+    approve.click();
+    await waitFor(() => received.length === 1);
+    assert.deepEqual(received[0], {
+      id: "other",
+      decision: "approve",
+      reason: "",
+    });
+  },
+);

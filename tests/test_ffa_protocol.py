@@ -249,6 +249,17 @@ def test_live_upstream_bot_installations(market,monkeypatch):
                 assert market.get("/api/packs/"+pid+suffix,headers=h("freeToken")).status_code==404
             author=market.get("/api/packs/"+pid,headers=h("botToken")).json()["author"]
             assert author["id"]==fixture["bot"] and author["name"]=="Fixture bot"
+        # The same live Hub token gains and loses a local reviewer grant immediately.
+        monkeypatch.setenv("WORKSHOP_BOOTSTRAP_BOT_SUBJECT",fixture["bot"])
+        assert market.get("/api/me",headers=h("botToken")).json()["user"]["role"]=="admin"
+        role_path="/api/admin/users/"+independent["id"]+"/role"
+        for role,queue_status in (("reviewer",200),("member",403)):
+            assert market.put(role_path,json={"role":role},headers=h("botToken")).status_code==200
+            assert market.get("/api/me",headers=h("freeToken")).json()["user"]["role"]==role
+            assert market.get("/api/admin/queue",headers=h("freeToken")).status_code==queue_status
+            assert market.get("/api/admin/users",headers=h("freeToken")).status_code==403
+            if patched:
+                assert market.get("/api/packs/"+pid,headers=h("freeToken")).status_code==(200 if role=="reviewer" else 404)
         event("switch-primary")
         assert market.get("/api/me",headers=h("botToken")).status_code==403
         assert market.get("/api/me",headers=h("secondBotToken")).status_code==200
