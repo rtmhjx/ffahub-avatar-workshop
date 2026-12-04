@@ -90,6 +90,22 @@ def describe(conn, pack_id):
                 previewCount=len(json.loads(row["preview_sizes"])))
 
 
+def review_items(conn, pack_id):
+    info = describe(conn, pack_id)
+    if not info:
+        raise HTTPException(409, "待审归档缺失")
+    items = [{"id": "archive", "label": "核验整包、模型内嵌资源和再分发条款"}]
+    for i in range(info["previewCount"]):
+        items.append({"id": f"preview-{i}", "label": f"预览图 {i + 1}"})
+    # Packages are immutable after submission. Archive indices identify exact entries
+    # without trusting uploader-supplied filenames as form fields or local paths.
+    with zipfile.ZipFile(_folder(pack_id) / "archive.zip") as archive:
+        for i, entry in enumerate(archive.infolist()):
+            if not entry.is_dir():
+                items.append({"id": f"file-{i}", "label": entry.filename})
+    return items
+
+
 def _folder(pack_id):
     # Directory names originate here, never from form data, a URL or an author's filename.
     if not re.fullmatch(r"[0-9a-f]{32}", pack_id):
@@ -177,9 +193,9 @@ def _metadata(raw):
     if not isinstance(data, dict):
         raise _bad("metadata 应为对象")
     clean = {}
-    for key, max_length in dict(title=120, description=4000, source=2000, terms=4000).items():
-        value = data.get(key, "" if key == "description" else None)
-        if not isinstance(value, str) or len(value.strip()) > max_length or (key != "description" and not value.strip()):
+    for key, max_length in dict(title=120, description=4000, originalAuthor=200, source=2000, terms=4000).items():
+        value = data.get(key, "")
+        if not isinstance(value, str) or len(value.strip()) > max_length or (key != "source" and not value.strip()):
             raise _bad(f"请检查字段 {key}，长度上限为 {max_length}")
         clean[key] = value.strip()
     for key, max_items, max_length in [("worlds", 16, 160), ("tags", 20, 48)]:
@@ -196,6 +212,8 @@ def _metadata(raw):
             if identity not in seen:
                 clean[key].append(value)
                 seen.add(identity)
+    if data.get("redistributionConfirmed") is not True:
+        raise _bad("请确认拥有素材的再分发权")
     clean["coverIndex"] = data.get("coverIndex", 0)
     return clean
 
@@ -297,12 +315,25 @@ def _save_preview(upload, path):
 
 def _store_submission(pack_id, request, actor, data, archive, previews):
     cover = data["coverIndex"]
-    if type(cover) is not int or not 0 <= cover < len(previews):
+    if type(cover) is not int or not 0 <= cover < max(1, len(previews)):
         raise _bad("coverIndex 超出预览图范围")
     folder = _folder(pack_id)
     folder.mkdir()
     name, size, digest = _save_archive(archive, folder)
     sizes = [_save_preview(file, folder / f"preview-{i}.webp") for i, file in enumerate(previews)]
+    if not sizes:
+        with zipfile.ZipFile(folder / "archive.zip") as archive_file:
+            logos = [entry for entry in archive_file.infolist()
+                     if not entry.is_dir() and Path(entry.filename).name.casefold() == "logo.png"]
+            roots = [entry for entry in logos if "/" not in entry.filename]
+            choices = roots or logos
+            if len(choices) != 1:
+                raise _bad("请上传封面，或在 ZIP 中提供一个明确的 logo.png")
+            logo = choices[0]
+            if not 0 < logo.file_size <= PREVIEW_LIMIT:
+                raise _bad("包内 logo.png 超过限制或为空，请单独上传封面")
+            with archive_file.open(logo) as stream:
+                sizes.append(_save_preview(UploadFile(stream, size=logo.file_size), folder / "preview-0.webp"))
     # The credential or primary bot installation can be revoked while a slow body is arriving.
     try:
         latest = current_user(request)
@@ -317,9 +348,9 @@ def _store_submission(pack_id, request, actor, data, archive, previews):
         for world in data["worlds"]:
             if not conn.execute("SELECT 1 FROM worlds WHERE id=?", (world,)).fetchone():
                 raise _bad(f"未知 World {world}")
-        conn.execute("""INSERT INTO packs(id,title,description,author_id,source,terms,status,created_at)
-                    VALUES(?,?,?,?,?,?,'pending',?)""",
-                     (pack_id, data["title"], data["description"], actor["id"], data["source"],
+        conn.execute("""INSERT INTO packs(id,title,description,author_id,original_author,source,terms,status,created_at)
+                    VALUES(?,?,?,?,?,?,?,'pending',?)""",
+                     (pack_id, data["title"], data["description"], actor["id"], data["originalAuthor"], data["source"],
                       data["terms"], int(time.time())))
         conn.executemany("INSERT INTO pack_tags(pack_id,tag) VALUES(?,?)", [(pack_id,t) for t in data["tags"]])
         conn.executemany("INSERT INTO pack_worlds(pack_id,world_id) VALUES(?,?)", [(pack_id,w) for w in data["worlds"]])
@@ -366,10 +397,10 @@ async def submit(request: Request):
             async with bounded.form(max_files=10, max_fields=1, max_part_size=64*1024) as fields:
                 archive = fields.get("archive")
                 previews = fields.getlist("previews")
-                if (set(fields.keys()) != {"archive", "previews", "metadata"} or
+                if (set(fields.keys()) - {"archive", "previews", "metadata"} or len(fields.getlist("metadata")) != 1 or
                         len(fields.getlist("archive")) != 1 or not isinstance(archive, UploadFile) or
-                        not 1 <= len(previews) <= 9 or not all(isinstance(p, UploadFile) for p in previews)):
-                    raise _bad("请提供 metadata、一个 archive 及 1 至 9 张 previews")
+                        len(previews) > 9 or not all(isinstance(p, UploadFile) for p in previews)):
+                    raise _bad("请提供 metadata、一个 archive 及最多 9 张 previews")
                 await anyio.to_thread.run_sync(_store_submission, pack_id, request, actor, _metadata(fields["metadata"]), archive, previews)
                 committed = True
     except TimeoutError:
@@ -395,6 +426,9 @@ def _media_read(request, pack_id, index):
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("""SELECT m.*,p.status,p.author_id FROM media m JOIN packs p
             ON p.id=m.pack_id WHERE p.id=?""", (pack_id,)).fetchone()
+        reviewer = row and row["status"] == "pending" and conn.execute(
+            "SELECT 1 FROM users WHERE id=? AND role='admin'", (actor["id"],)
+        ).fetchone() is not None
         if (not row or not row["stored_bytes"] or row["status"] == "deleted"
                 or (row["status"] != "approved" and row["author_id"] != actor["id"] and not
                     conn.execute("SELECT 1 FROM users WHERE id=? AND role='admin'", (actor["id"],)).fetchone())):
@@ -414,16 +448,17 @@ def _media_read(request, pack_id, index):
         streams = conn.execute("SELECT count(*) FROM media_streams").fetchone()[0]
         if streams >= limit("STREAM_SLOTS", 16):
             raise _busy("下载通道繁忙", 2)
-        total_bytes = conn.execute("SELECT coalesce(sum(bytes),0) FROM media_budget WHERE day=?", (day,)).fetchone()[0]
-        usage = conn.execute("SELECT archives, bytes FROM media_budget WHERE day=? AND user_id=?",
-                             (day, actor["id"])).fetchone() or (0, 0)
-        if (is_archive and usage[0] >= limit("DOWNLOADS_PER_DAY", 8)
-                or usage[1] + size > limit("USER_DAILY_MIB", 384)*MIB
-                or total_bytes + size > limit("SITE_DAILY_MIB", 2048)*MIB):
-            raise _busy("今日 UTC 下载配额已用完", (day + 1)*86400 - now)
-        conn.execute("""INSERT INTO media_budget(day,user_id,archives,bytes) VALUES(?,?,?,?)
-            ON CONFLICT(day,user_id) DO UPDATE SET archives=archives+excluded.archives,bytes=bytes+excluded.bytes""",
-                     (day, actor["id"], int(is_archive), size))
+        if not reviewer:
+            total_bytes = conn.execute("SELECT coalesce(sum(bytes),0) FROM media_budget WHERE day=?", (day,)).fetchone()[0]
+            usage = conn.execute("SELECT archives, bytes FROM media_budget WHERE day=? AND user_id=?",
+                                 (day, actor["id"])).fetchone() or (0, 0)
+            if (is_archive and usage[0] >= limit("DOWNLOADS_PER_DAY", 8)
+                    or usage[1] + size > limit("USER_DAILY_MIB", 384)*MIB
+                    or total_bytes + size > limit("SITE_DAILY_MIB", 2048)*MIB):
+                raise _busy("今日 UTC 下载配额已用完", (day + 1)*86400 - now)
+            conn.execute("""INSERT INTO media_budget(day,user_id,archives,bytes) VALUES(?,?,?,?)
+                ON CONFLICT(day,user_id) DO UPDATE SET archives=archives+excluded.archives,bytes=bytes+excluded.bytes""",
+                         (day, actor["id"], int(is_archive), size))
         stream_id = uuid.uuid4().hex
         conn.execute("INSERT INTO media_streams VALUES(?,?,?,?)", (stream_id, pack_id, actor["id"], now + 300))
     headers = {"Content-Length": str(size), "Cache-Control": "private, no-store",

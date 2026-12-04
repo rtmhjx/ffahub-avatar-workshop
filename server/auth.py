@@ -229,7 +229,7 @@ def callback(request: Request, state: str = "", code: str = "", iss: str | None 
     return response
 
 
-def _grant_identity(token):
+def _grant_identity(token, *, resolve_name=False):
     service = _config("FFA_SERVICE_ID", "avatar-workshop")
     auth = (service, _config("FFA_SERVICE_SECRET"))
     def call(path, body):
@@ -254,7 +254,18 @@ def _grant_identity(token):
             raise HTTPException(403, "bot 运行端授权已变更")
     elif kind != "human" or grant.get("scope") != "login":
         raise HTTPException(403, "需要本工坊的登录授权")
-    return {"id": subject, "name": str(grant.get("displayName") or subject)[:128], "kind": kind}
+    name = grant.get("displayName")
+    if not name and resolve_name:
+        # Resolve only the verified token's own subject, never a request-supplied ID.
+        envelope = _json("POST", _transport() + "/v1/links", auth=auth, json={"subject": subject})
+        account = envelope.get("result")
+        if not isinstance(account, dict) or account.get("subject") != subject or account.get("kind") != kind:
+            raise HTTPException(503, "FFA Hub 返回无效的账号资料")
+        profile = account.get("profile")
+        name = profile.get("nickname") if isinstance(profile, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            raise HTTPException(503, "未能取得 FFA Hub 账号昵称")
+    return {"id": subject, "name": str(name or subject)[:128], "kind": kind}
 
 
 def principal(request: Request):
@@ -272,7 +283,10 @@ def principal(request: Request):
             if profile is None:
                 raise HTTPException(401, "World 人类授权已失效，请在面板重新连接")
             return profile
-        return _grant_identity(match[1])
+        resolve_name = request.url.path.endswith("/api/me") or (
+            request.method == "POST" and request.url.path.endswith("/api/packs")
+        )
+        return _grant_identity(match[1], resolve_name=resolve_name)
     session = request.cookies.get(SESSION)
     if not session:
         return None

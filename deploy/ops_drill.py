@@ -76,7 +76,7 @@ def seed(title):
         file.writestr("figure.json",json.dumps({"title":title}))
     pack = uuid.uuid4().hex
     media._reserve_upload(user["id"],pack)
-    metadata = media._metadata(json.dumps(dict(title=title,source="original",terms="fixture",
+    metadata = media._metadata(json.dumps(dict(title=title,description="Ops fixture",originalAuthor="Fixture artist", redistributionConfirmed=True, source="original",terms="fixture",
                                                worlds=["desktop-pet"], tags=["ops"])))
     media._store_submission(pack,None,user,metadata,UploadFile(io.BytesIO(archive.getvalue()),filename="figure.zip"),
                             [UploadFile(io.BytesIO(image.getvalue()),filename="cover.png",size=len(image.getvalue()))])

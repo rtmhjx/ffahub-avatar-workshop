@@ -168,7 +168,7 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   await mkdir(join(stage,'previews'));
   await writeFile(join(stage,'payload','figure.json'),JSON.stringify(pack));
   await writeFile(join(stage,'payload','figure.js'),moduleSource);
-  const metadata={title:'测试形象',description:'测试',source:'作者自制测试',terms:'仅测试',worlds:['desktop-pet'],tags:['示例'],coverIndex:0};
+  const metadata={title:'测试形象',description:'测试',originalAuthor:'测试作者',redistributionConfirmed:true,source:'作者自制测试',terms:'仅测试',worlds:['desktop-pet'],tags:['示例'],coverIndex:0};
   await writeFile(join(stage,'metadata.json'),JSON.stringify(metadata));
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWTkAAAAASUVORK5CYII=','base64');
   await writeFile(join(stage,'previews','01.png'),png);
@@ -193,7 +193,7 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   assert.equal((await invoke('catalog')).total,0);
   await assert.rejects(tools.workshop_install({packId,world:'desktop-pet'}),/尚未获准/);
   const review=await fetch(url+'api/admin/packs/'+packId+'/review',{method:'POST',headers:{authorization:'Bearer fixture-admin','content-type':'application/json'},
-    body:JSON.stringify({decision:'approve',reason:'测试'})});
+    body:JSON.stringify({decision:'approve',reason:'测试',reviewed:['archive','preview-0','file-0','file-1']})});
   assert.equal(review.status,200,await review.text());
   assert.equal((await invoke('catalog',['测试',0])).items[0].id,packId);
   const image=await tools.workshop_browse({action:'preview',packId,index:0});

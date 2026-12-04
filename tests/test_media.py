@@ -1,4 +1,5 @@
 """Media contract tests use a temporary directory, SQLite and synthetic authenticated principals."""
+import time
 import hashlib
 import io
 import json
@@ -53,7 +54,7 @@ def headers(subject="artist"):
 
 
 def submit(client, image=None, zip_data=None, world="desktop-pet", key=None, subject="artist"):
-    meta = dict(title="Tina", description="立绘", source="原创", terms="署名", worlds=[world], tags=["Art","art","立绘"], coverIndex=0)
+    meta = dict(title="Tina", description="立绘", originalAuthor="Fixture artist", redistributionConfirmed=True, source="原创", terms="署名", worlds=[world], tags=["Art","art","立绘"], coverIndex=0)
     auth_headers = headers(subject)
     if key is not None:
         auth_headers["Idempotency-Key"] = key
@@ -116,7 +117,11 @@ def test_private_review_and_public_count(shop):
     for suffix in ("/download", "/previews/0"):
         assert client.get(path + suffix).status_code == 401
         assert client.get(path + suffix, headers=headers("reader")).status_code == 404
+    with connect() as db:
+        db.execute("INSERT INTO media_budget VALUES(?,?,?,?)", (int(time.time())//86400, "review", 99, 999999999))
     assert client.get(path + "/download", headers=headers("review")).content == data
+    with connect() as db:
+        assert tuple(db.execute("SELECT archives,bytes FROM media_budget WHERE user_id='review'").fetchone()) == (99, 999999999)
     pic = client.get(path + "/previews/0", headers=headers())
     assert pic.headers["content-type"] == "image/webp"
     assert Image.open(io.BytesIO(pic.content)).size == (32, 32)
@@ -208,3 +213,29 @@ def test_disconnect_charges_reserved_budget_without_counting_completed_download(
         assert db.execute("SELECT count(*) FROM downloads").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM media_streams").fetchone()[0] == 0
         assert db.execute("SELECT archives FROM media_budget WHERE user_id='reader'").fetchone()[0] == 1
+
+
+def test_cover_fallback_and_required_metadata(shop):
+    client, connect = shop
+    def upload(names, **overrides):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as bundle:
+            bundle.writestr("figure.json", "{}")
+            for name in names:
+                bundle.writestr(name, preview())
+        metadata = dict(title="作品", originalAuthor="原作者", description="介绍", terms="署名",
+                        redistributionConfirmed=True, worlds=["desktop-pet"])
+        metadata.update(overrides)
+        return client.post("/api/packs", headers=headers(), data={"metadata":json.dumps(metadata)},
+                           files={"archive":("test.zip", data.getvalue(), "application/zip")})
+    for overrides in ({"originalAuthor":" "}, {"description":""}, {"redistributionConfirmed":False}):
+        assert upload(["logo.png"], **overrides).status_code == 422
+    assert upload([]).status_code == 422
+    assert upload(["a/logo.png","b/logo.png"]).status_code == 422
+    created = upload(["model/logo.png"])
+    assert created.status_code == 201
+    pid = created.json()["id"]
+    with connect() as conn:
+        assert media.describe(conn,pid)["previewCount"] == 1
+        assert [x["label"] for x in media.review_items(conn,pid)][-2:] == ["figure.json","model/logo.png"]
+    assert client.get(f"/api/packs/{pid}/previews/0", headers=headers()).headers["content-type"] == "image/webp"

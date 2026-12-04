@@ -40,7 +40,7 @@ export default { panels: { market: { async mount(ctx) {
         const name = document.createElement('strong');
         name.textContent = pack.title;
         const info = document.createElement('p');
-        info.textContent = [pack.author.name,...pack.worlds.map(w => w.name),...pack.tags].join(' · ');
+        info.textContent = ['上传者：'+pack.author.name,'原作者：'+(pack.originalAuthor||'未登记'),'简介：'+(pack.description||'未登记'),...pack.worlds.map(w => w.name),...pack.tags].join(' · ');
         const preview = document.createElement('button');
         preview.textContent = '查看封面';
         preview.onclick = async () => {

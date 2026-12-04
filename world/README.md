@@ -54,6 +54,8 @@ my-avatar/
 {
   "title": "作品名称",
   "description": "所测 World 版本、形象和动作说明",
+  "originalAuthor": "填写原作者署名",
+  "redistributionConfirmed": true,
   "source": "填写作者、作品来源和原始发布位置",
   "terms": "填写使用、修改与再分发许可",
   "worlds": ["desktop-pet"],
@@ -62,6 +64,6 @@ my-avatar/
 }
 ```
 
-预览按文件名排序，支持 1 至 9 张 PNG、JPEG 或 WebP，每张最多 5 MiB。工具接受最多 128 MiB 的 ZIP，展开上限为 384 MiB、4096 项。上传参数为 `{"folder":"my-avatar"}`。成功返回工坊作品 ID 和 `pending` 状态。
+预览按文件名排序，可省略 previews 目录并从归档中的 logo.png 生成封面，或提供 1 至 9 张 PNG、JPEG 或 WebP，每张最多 5 MiB。工具接受最多 128 MiB 的 ZIP，展开上限为 384 MiB、4096 项。上传参数为 `{"folder":"my-avatar"}`。成功返回工坊作品 ID 和 `pending` 状态。
 
 桌宠原生形象规范与 Figure 制作工具的来源分别见 [Coopanion 桌宠](https://github.com/Pal-AI-Lab/Coopanion/tree/main/packages/cortico-world-desktop-pet) 和 [Figure](https://github.com/as124da1231/cortico-world-figure)。投稿时逐项核对模型、贴图、音效和运行库的再分发授权。

@@ -98,9 +98,10 @@ export async function submission(outbox, folder, signal, owner, marketDirs=[]) {
   const record = bytes => digest.update(String(bytes.length) + ':').update(bytes);
   const canonical = JSON.stringify(metadata,Object.keys(metadata).sort());
   record(Buffer.from(canonical));
-  const previews = await directory(stage, 'previews');
-  const images = (await readdir(previews)).sort();
-  if (images.length < 1 || images.length > 9) throw Error('预览图必须有 1 至 9 张');
+  const names = await readdir(stage);
+  const previews = names.includes('previews') ? await directory(stage, 'previews') : null;
+  const images = previews ? (await readdir(previews)).sort() : [];
+  if (images.length > 9) throw Error('预览图最多 9 张');
   for (const name of images) {
     const ext = name.toLowerCase().split('.').at(-1);
     if (!['png','jpeg','jpg','webp'].includes(ext)) throw Error('预览图格式应为 PNG、JPEG 或 WebP');
@@ -108,7 +109,6 @@ export async function submission(outbox, folder, signal, owner, marketDirs=[]) {
     record(bytes);
     form.append('previews', new Blob([bytes], {type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext)}), name);
   }
-  const names = await readdir(stage);
   if (names.includes('archive.zip') === names.includes('payload')) throw Error('投稿目录需在 archive.zip 与 payload/ 中选一个');
   const archive = names.includes('archive.zip') ? await childFile(stage, ['archive.zip'], MAX_ARCHIVE) :
     await prepareZip(await directory(stage, 'payload'), signal);
