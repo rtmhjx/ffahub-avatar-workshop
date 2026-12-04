@@ -94,6 +94,8 @@ def initialize():
         terms.init_db(c)
         auth.init_db(c)
         media.init_db(c)
+        from . import attestation
+        attestation.init_db(c)
 
 
 def identity(request, *, for_upload=False):

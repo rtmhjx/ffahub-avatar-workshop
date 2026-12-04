@@ -119,7 +119,7 @@ def test_bound_check_and_fail_closed_before_receiving_body(market,hub,monkeypatc
 
 @pytest.mark.parametrize("change,expected",[("unbound",403),("offline",503),("reseated-runtime",403)])
 def test_slow_upload_rechecks_binding_and_cleans_staging(market,hub,monkeypatch,change,expected):
-    save=media._save_preview
+    save=media._run_worker
     def change_after_preview(*args,**kwargs):
         size=save(*args,**kwargs)
         if change=="reseated-runtime":
@@ -127,7 +127,7 @@ def test_slow_upload_rechecks_binding_and_cleans_staging(market,hub,monkeypatch,
         else:
             hub["mode"]=change
         return size
-    monkeypatch.setattr(media,"_save_preview",change_after_preview)
+    monkeypatch.setattr(media,"_run_worker",change_after_preview)
     response=upload(market,hub["token"],key="live-auth")
     assert response.status_code==expected, response.text
     assert hub["actions"]==[auth.UPLOAD_ACTION]*2
@@ -266,12 +266,12 @@ def test_live_upstream_bot_installations(market,monkeypatch):
         if patched:
             # Real upstream human release after the files have arrived. The bearer and Bot's
             # primary installation remain valid, while the separate upload decision changes.
-            save=media._save_preview
+            save=media._run_worker
             def after_preview(*args,**kwargs):
                 n=save(*args,**kwargs)
                 event("release")
                 return n
-            monkeypatch.setattr(media,"_save_preview",after_preview)
+            monkeypatch.setattr(media,"_run_worker",after_preview)
             result=upload(market,fixture["secondBotToken"],key="revocation")
             assert result.status_code==403,result.text
             assert market.get("/api/me",headers=h("secondBotToken")).status_code==200

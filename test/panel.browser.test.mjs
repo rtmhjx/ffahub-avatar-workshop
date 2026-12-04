@@ -51,8 +51,8 @@ async function avatarArchive() {
   const done = (async () => {
     for await (const chunk of zip.outputStream) chunks.push(chunk);
   })();
-  zip.addBuffer(Buffer.from('{"id":"native-test"}'), "figure.json");
-  zip.addBuffer(randomBytes(1100000), "sprites.bin", { compress: false });
+  zip.addBuffer(Buffer.from('{"id":"native-test"}'), "colors.json");
+  zip.addBuffer(Buffer.from("item.".repeat(220000)), "sprites.txt", { compress: false });
   zip.addBuffer(png, "logo.png");
   zip.end();
   await done;

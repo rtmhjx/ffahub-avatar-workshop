@@ -134,6 +134,9 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
     'from server.app import app',
     'from fastapi import FastAPI',
     'subjects={"Bearer fixture-bot":{"id":"test-bot","kind":"bot","name":"Tester"},"Bearer fixture-admin":{"id":"test-admin","kind":"bot","name":"Reviewer"}}',
+    'subjects["Bearer fixture-second"]={"id":"test-second","kind":"bot","name":"Second"}',
+    'from server import sandbox,scan_worker',
+    'if os.name=="nt": sandbox.run=__import__("runpy").run_path("tests/parser_fixture.py")["run"]',
     'original=auth.principal',
     'auth.principal=lambda request, **kw: subjects.get(request.headers.get("authorization")) or original(request,**kw)',
     'from server.db import initialize;initialize()',
@@ -242,7 +245,13 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   await scoped('transferEnd',dl.transferId);
   assert.ok((await scoped('preview',packId,0)).$binary.base64);
   await assert.rejects(action('review',{id:packId,decision:'approve',reason:'',reviewed:[]}),/422/);
-  const review=await action('review',{id:packId,decision:'approve',reason:'测试',reviewed:detail.reviewItems.map(row=>row.id)});
+  const approval={id:packId,decision:'approve',reason:'测试',reviewed:detail.reviewItems.map(row=>row.id)};
+  await assert.rejects(action('review',approval),/409/);
+  await as('fixture-second');
+  await as('fixture-admin');
+  await action('setRole',{id:'test-second',role:'reviewer'});
+  await as('fixture-second');
+  const review=await action('review',approval);
   assert.equal(review.status,'approved');
   await as('fixture-bot');
   assert.equal((await action('list',{q:'测试',limit:8})).items[0].id,packId);

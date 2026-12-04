@@ -3,7 +3,11 @@ import uvicorn
 from server import auth,db
 from server.app import app
 
-# Only Hub's upstream identity is substituted. All local role, quota, media,
+if os.name == 'nt':
+    from server import sandbox, scan_worker
+    sandbox.run=__import__("runpy").run_path("tests/parser_fixture.py")["run"]
+
+# On Linux only Hub's upstream identity is substituted. All local role, quota, media,
 # review, list and download operations use the application and its temporary DB.
 def test_principal(request, *, for_upload=False):
     header=request.headers.get("authorization","")
