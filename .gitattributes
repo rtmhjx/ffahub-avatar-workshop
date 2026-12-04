@@ -5,3 +5,4 @@
 *.py text eol=lf
 *.md text eol=lf
 *.json text eol=lf
+server/workshop-terms.txt text eol=lf

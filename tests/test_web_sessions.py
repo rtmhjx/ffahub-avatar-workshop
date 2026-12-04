@@ -49,6 +49,7 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
                 time.sleep(0.03)
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=os.environ["WORKSHOP_TEST_BROWSER"])
+                check_live_agreement(browser,base)
                 ctx=browser.new_context()
                 page=ctx.new_page()
                 second=ctx.new_page()
@@ -114,3 +115,65 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
         finally:
             srv.should_exit=True
             worker.join(5)
+
+
+
+def check_live_agreement(browser,base):
+    import io
+    import zipfile
+    from PIL import Image
+    from playwright.sync_api import expect
+    from server import terms
+    with browser.new_context(viewport={"width":390,"height":844}) as ctx:
+        page=ctx.new_page()
+        page.set_default_timeout(4000)
+        page.goto(base+"/avatar-workshop/#/terms")
+        expect(page.locator(".agreement-text")).to_be_visible()
+        assert page.locator(".agreement-text").text_content()==terms.document().text
+        expect(page.get_by_role("link",name="rtmhjx@gmail.com")).to_be_visible()
+        ctx.add_cookies([{"name":"qa_subject","value":"account-a","url":base}])
+        page.goto(base+"/avatar-workshop/?trial#/submit")
+        accepted=page.locator('[name="termsAccepted"]')
+        rights=page.locator('[name="redistributionConfirmed"]')
+        button=page.locator("#submit-form button[type=submit]")
+        expect(accepted).to_be_disabled()
+        expect(button).to_be_disabled()
+        for key,value in (("title","Agreement demo"),("description","Example"),("originalAuthor","Fixture painter"),
+                          ("source","Original"),("terms","CC BY")):
+            page.locator(f'#submit-form [name="{key}"]').fill(value)
+        page.locator('[name="worlds"]').select_option("figure")
+        pack,img=io.BytesIO(),io.BytesIO()
+        with zipfile.ZipFile(pack,"w") as z: z.writestr("figure.json","{}")
+        Image.new("RGB",(3,3)).save(img,"PNG")
+        page.locator('[name="archive"]').set_input_files({"name":"demo.zip","mimeType":"application/zip","buffer":pack.getvalue()})
+        page.locator("#preview-files").set_input_files({"name":"demo.png","mimeType":"image/png","buffer":img.getvalue()})
+        assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+        summary=page.locator(".agreement-box summary")
+        summary.click()
+        expect(page.locator(".agreement-text")).to_be_visible()
+        accepted.check()
+        expect(button).to_be_disabled()
+        rights.check()
+        expect(button).to_be_enabled()
+        page.locator('[name="terms"]').fill("CC0")
+        expect(accepted).not_to_be_checked()
+        expect(accepted).to_be_disabled()
+        expect(button).to_be_disabled()
+        page.set_viewport_size({"width":1400,"height":1000})
+        summary.click()
+        accepted.check()
+        rights.check()
+        with page.expect_response(lambda resp: resp.url.endswith("/api/packs") and resp.request.method=="POST") as sent:
+            button.click()
+        assert sent.value.status==201,sent.value.text()
+        pack_id=sent.value.json()["id"]
+        expect(page.locator("main")).to_contain_text("Agreement demo")
+        page.goto(base+"/avatar-workshop/?trial#/pack/"+pack_id)
+        expect(page.locator("main")).to_contain_text("Fixture painter")
+        with db.connect() as c:
+            receipt=c.execute("SELECT subject,sha256 FROM submission_consents WHERE pack_id=?",(pack_id,)).fetchone()
+            assert tuple(receipt)==("account-a",terms.document().sha256)
+        page.goto(base+"/avatar-workshop/?trial#/submit")
+        expect(accepted).not_to_be_checked()
+        expect(accepted).to_be_disabled()
+        expect(button).to_be_disabled()

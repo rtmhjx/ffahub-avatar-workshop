@@ -25,7 +25,7 @@ def connect():
 
 
 def initialize():
-    from . import media, auth
+    from . import media, auth, terms
     with connect() as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript("""
@@ -52,6 +52,10 @@ def initialize():
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,detail TEXT NOT NULL,
             created_at INTEGER NOT NULL DEFAULT (unixepoch()));
         """)
+        c.execute("BEGIN IMMEDIATE")
+        if "original_author" not in {r["name"] for r in c.execute("PRAGMA table_info(packs)")}:
+            c.execute("ALTER TABLE packs ADD COLUMN original_author TEXT")
+        terms.init_db(c)
         c.executemany("INSERT OR IGNORE INTO worlds VALUES(?,?,?,?,NULL)", [
             ("desktop-pet","Coopanion 桌宠","ZIP 中应包含 figure.json，使用与宿主兼容的 manifest 2 / API 2 和完整的相对资源引用。",
              "在桌宠工作台验证尺寸、动作、透明背景和入口，打包形象目录，附实机预览、素材来源和再分发许可。"),

@@ -58,7 +58,7 @@ def pack(c, row, user, score=0):
     counts = c.execute("""SELECT (SELECT COUNT(*) FROM downloads WHERE pack_id=?) downloads,
         (SELECT COUNT(*) FROM pack_likes WHERE pack_id=?) likes,
         EXISTS(SELECT 1 FROM pack_likes WHERE pack_id=? AND user_id=?) liked""", (pid,pid,pid,user["id"])).fetchone()
-    return dict(id=pid,title=row["title"],description=row["description"],source=row["source"],terms=row["terms"],
+    return dict(id=pid,title=row["title"],description=row["description"],originalAuthor=row["original_author"],source=row["source"],terms=row["terms"],
         status=row["status"],createdAt=row["created_at"],reason=row["reason"],author=public_author(c,row["author_id"]),
         worlds=[dict(w) for w in c.execute("""SELECT w.id,w.name FROM worlds w JOIN pack_worlds a ON w.id=a.world_id
             WHERE a.pack_id=? ORDER BY w.id""",(pid,))],

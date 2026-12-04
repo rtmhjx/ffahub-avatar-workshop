@@ -63,7 +63,7 @@ def seed(title):
     # Populate the isolated database with real upload, media metadata, and feedback records.
     os.environ["WORKSHOP_DATA_DIR"] = str(state.resolve())
     sys.path.insert(0, str(base / "current"))
-    from server import db, media
+    from server import db, media, terms
     from starlette.datastructures import UploadFile
     user = {"id":"drill-artist", "kind":"human", "role":"member"}
     media.current_user = lambda _: user  # Instance-local synthetic identity.
@@ -76,7 +76,8 @@ def seed(title):
         file.writestr("figure.json",json.dumps({"title":title}))
     pack = uuid.uuid4().hex
     media._reserve_upload(user["id"],pack)
-    metadata = media._metadata(json.dumps(dict(title=title,source="original",terms="fixture",
+    metadata = media._metadata(json.dumps(dict(title=title,originalAuthor="Drill artist", source="original", terms="fixture",
+                                               redistributionConfirmed=True,termsAccepted=True,termsVersion=terms.VERSION,
                                                worlds=["desktop-pet"], tags=["ops"])))
     media._store_submission(pack,None,user,metadata,UploadFile(io.BytesIO(archive.getvalue()),filename="figure.zip"),
                             [UploadFile(io.BytesIO(image.getvalue()),filename="cover.png",size=len(image.getvalue()))])

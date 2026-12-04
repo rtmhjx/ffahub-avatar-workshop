@@ -115,7 +115,7 @@ class HubProtocolTest(unittest.TestCase):
             headers = {"Authorization":"Bearer "+artist["token"]}
             response = workshop.post(public_url+"/api/packs", headers=headers,
                                      params={"subject":other["id"],"businessId":"untrusted","bot":"wrong"},
-                                     data={"metadata":json.dumps(dict(title="Draft", description="Fixture", source="Test",
+                                     data={"metadata":json.dumps(dict(title="Draft", originalAuthor="Fixture Artist", redistributionConfirmed=True, termsAccepted=True, termsVersion="2026-12-05.1", description="Fixture", source="Test",
                                          terms="Test", worlds=["figure"], tags=["draft"], coverIndex=0))},
                                      files=[("archive",("pack.zip",archive.getvalue(),"application/zip")),
                                             ("previews",("cover.png",image.getvalue(),"image/png"))])

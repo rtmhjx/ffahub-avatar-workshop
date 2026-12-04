@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 from starlette.responses import StreamingResponse
 
+from . import terms
 from .db import config_dir, connect, current_user
 
 router = APIRouter()
@@ -170,14 +171,22 @@ def _bad(message):
 def _metadata(raw):
     if not isinstance(raw, str) or len(raw) > 20_000:
         raise _bad("需要 metadata JSON")
+    def unique_keys(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("Duplicate metadata field")
+            obj[key] = value
+        return obj
+
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=unique_keys)
     except (ValueError, RecursionError):
         raise _bad("metadata JSON 无效") from None
     if not isinstance(data, dict):
         raise _bad("metadata 应为对象")
-    clean = {}
-    for key, max_length in dict(title=120, description=4000, source=2000, terms=4000).items():
+    clean = {"consent": terms.validate(data)}
+    for key, max_length in dict(title=120, description=4000, originalAuthor=200, source=2000, terms=4000).items():
         value = data.get(key, "" if key == "description" else None)
         if not isinstance(value, str) or len(value.strip()) > max_length or (key != "description" and not value.strip()):
             raise _bad(f"请检查字段 {key}，长度上限为 {max_length}")
@@ -196,6 +205,8 @@ def _metadata(raw):
             if identity not in seen:
                 clean[key].append(value)
                 seen.add(identity)
+    if data.get("redistributionConfirmed") is not True:
+        raise _bad("请确认拥有素材的再分发权")
     clean["coverIndex"] = data.get("coverIndex", 0)
     return clean
 
@@ -317,10 +328,11 @@ def _store_submission(pack_id, request, actor, data, archive, previews):
         for world in data["worlds"]:
             if not conn.execute("SELECT 1 FROM worlds WHERE id=?", (world,)).fetchone():
                 raise _bad(f"未知 World {world}")
-        conn.execute("""INSERT INTO packs(id,title,description,author_id,source,terms,status,created_at)
-                    VALUES(?,?,?,?,?,?,'pending',?)""",
-                     (pack_id, data["title"], data["description"], actor["id"], data["source"],
+        conn.execute("""INSERT INTO packs(id,title,description,author_id,original_author,source,terms,status,created_at)
+                    VALUES(?,?,?,?,?,?,?,'pending',?)""",
+                     (pack_id, data["title"], data["description"], actor["id"], data["originalAuthor"], data["source"],
                       data["terms"], int(time.time())))
+        terms.record(conn, pack_id, data["consent"])
         conn.executemany("INSERT INTO pack_tags(pack_id,tag) VALUES(?,?)", [(pack_id,t) for t in data["tags"]])
         conn.executemany("INSERT INTO pack_worlds(pack_id,world_id) VALUES(?,?)", [(pack_id,w) for w in data["worlds"]])
         conn.execute("INSERT INTO media VALUES(?,?,?,?,?,?,?)",
