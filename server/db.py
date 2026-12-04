@@ -65,12 +65,32 @@ def initialize():
         c.execute("BEGIN IMMEDIATE")
         if "original_author" not in {r["name"] for r in c.execute("PRAGMA table_info(packs)")}:
             c.execute("ALTER TABLE packs ADD COLUMN original_author TEXT")
-        c.executemany("INSERT OR IGNORE INTO worlds VALUES(?,?,?,?,NULL)", [
+        legacy_worlds = [
             ("desktop-pet","Coopanion 桌宠","ZIP 中应包含 figure.json，使用与宿主兼容的 manifest 2 / API 2 和完整的相对资源引用。",
              "在桌宠工作台验证尺寸、动作、透明背景和入口，打包形象目录，附实机预览、素材来源和再分发许可。"),
             ("figure","Figure 形象工作台","支持工作台导入的模型素材，如 Cubism model3.json、MOC3 和其引用的贴图。请在说明中注明所测版本。",
              "整理素材与相对路径，在 Figure 工作台选择文件夹导入并验证预览。将有权公开的素材打包为 ZIP，运行库的再分发许可须单独核对。")
-        ])
+        ]
+        worlds = [
+            ("desktop-pet","Coopanion 桌宠",
+             "完整桌宠支持普通逐帧、WebP、SVG、Canvas 和 Live2D 等渲染方式。安装时按 Coopanion 校验 figure.json（manifest 2 / API 2）、入口及配套资源，无须 model3.json 或 MOC3。",
+             "选择形象文件夹或 ZIP，保留目录、入口和素材的相对路径。人工核对运行代码、动作和授权，注明所测宿主版本。只有素材时选通用素材。"),
+            ("figure","Figure 形象工作台",
+             "供 Figure 导入的模型项目或素材，可含 Live2D Cubism 模型、贴图和动作。请注明所测版本及依赖。",
+             "保留项目目录和资源引用，用工作台验证导入。上传单个素材也可选择通用素材。"),
+            ("extra-actions","深深与额外动作拓展",
+             "支持深深完整形象和动作素材。可直接安装的成品需有有效的 figure.json 和配套资源。动作库与独立动作请用扩展手动导入，不会自动覆写已安装形象。",
+             "打包完整形象时保留额外动作拓展目录、索引、anim.webp 或逐帧文件。独立动作组保留 action.json 和资源相对路径，写明适用的播放器版本。"),
+            ("assets","通用素材",
+             "图片、动作、模型、音效及其他形象资源可单独上传，也可选多份文件、文件夹或 ZIP。无需形象清单和独立预览图。素材只供下载，不能自动安装。",
+             "列出原作者、授权、依赖和使用方法。服务端将单文件无损封装为 ZIP，审核通过后才公开。")
+        ]
+        # Refresh only untouched built-in guidance. Preserve author edits and owner grants.
+        for prior, current in zip(legacy_worlds, worlds):
+            c.execute("""UPDATE worlds SET name=?,spec=?,workflow=?
+                         WHERE id=? AND name=? AND spec=? AND workflow=? AND owner_id IS NULL""",
+                      (*current[1:],*prior))
+        c.executemany("INSERT OR IGNORE INTO worlds VALUES(?,?,?,?,NULL)",worlds)
         terms.init_db(c)
         auth.init_db(c)
         media.init_db(c)

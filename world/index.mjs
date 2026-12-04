@@ -1,7 +1,10 @@
 import { createHash,createHmac,randomBytes,randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { pipeline } from "node:stream/promises";
+import { createWriteStream, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { install, MAX_ARCHIVE, profile, slug, submission } from './files.mjs';
+import { install, MAX_DOWNLOAD, profile, slug, submission } from './files.mjs';
 import { botPairing } from './pairing.mjs';
 import { marketAction } from './actions.mjs';
 import { binary,transfers } from './transfers.mjs';
@@ -94,7 +97,7 @@ async function client(ctx, signal, observe) {
       body.set('metadata',JSON.stringify({...meta,...consent(meta)}));
       await uploadVersion();
     }
-    const data=JSON.parse(await bounded(await get(path,body,key,method,extraSignal),2*MiB));
+    const data=JSON.parse(await bounded(await get(path,body,key,method,extraSignal),8*MiB));
     checkCurrent();return data;
   }
   user=(await json('me',undefined,undefined,'GET',AbortSignal.timeout(20000))).user;
@@ -203,23 +206,25 @@ export default {
     async function prepareDraft(api,folder,signal) {
       await api.uploadPermission();
       const root=outbox();
-      const {form,key}=await submission(root,folder,signal,api.user.id,marketFolders(api.base));
-      api.checkCurrent();
-      if(ctx.cfg.submitEnabled!==true || outbox()!==root)throw Error('投稿工具设置已更改');
-      const prior=[...drafts.values()].find(d=>d.item.folder===folder);
-      if(prior?.busy)throw Error('此草稿正在提交，请勿修改');
-      if(!prior && drafts.size>=8)throw Error('请先在投稿面板处理现有草稿');
-      if(!prior || prior.root!==root || prior.item.sha256!==key) {
-        if(prior)drafts.delete(prior.item.draftId);
-        const draftId=randomUUID(),archive=form.get('archive');
-        drafts.set(draftId,{root,scope:current(),owner:api.user.id,item:{
-          draftId,folder,sha256:key,metadata:JSON.parse(form.get('metadata')),termsVersion,
-          archiveName:archive.name,archiveSize:archive.size,previewCount:form.getAll('previews').length,
-          createdAt:Math.floor(Date.now()/1000)
-        }});
-      }
-      return JSON.stringify({status:'awaiting_confirmation',folder,sha256:key,
-        message:'本机草稿已备妥，尚未上传。请使用者在形象包工坊的「我要投稿」查看这份作品，亲自确认投稿协议与再分发权，再点击送审。'});
+      const {form,key,cleanup}=await submission(root,folder,signal,api.user.id,marketFolders(api.base));
+      try {
+        api.checkCurrent();
+        if(ctx.cfg.submitEnabled!==true || outbox()!==root)throw Error('投稿工具设置已更改');
+        const prior=[...drafts.values()].find(d=>d.item.folder===folder);
+        if(prior?.busy)throw Error('此草稿正在提交，请勿修改');
+        if(!prior && drafts.size>=8)throw Error('请先在投稿面板处理现有草稿');
+        if(!prior || prior.root!==root || prior.item.sha256!==key) {
+          if(prior)drafts.delete(prior.item.draftId);
+          const draftId=randomUUID(),archive=form.get('archive');
+          drafts.set(draftId,{root,scope:current(),owner:api.user.id,item:{
+            draftId,folder,sha256:key,metadata:JSON.parse(form.get('metadata')),termsVersion,
+            archiveName:archive.name,archiveSize:archive.size,previewCount:form.getAll('previews').length,
+            createdAt:Math.floor(Date.now()/1000)
+          }});
+        }
+        return JSON.stringify({status:'awaiting_confirmation',folder,sha256:key,
+          message:'本机草稿已备妥，尚未上传。请使用者在形象包工坊的「我要投稿」查看这份作品，亲自确认投稿协议与再分发权，再点击送审。'});
+      } finally {await cleanup();}
     }
     async function draftAction(api,method,scopeId,draftId,approval) {
       const belongs=d=>d?.scope===scopeId && d.owner===api.user.id;
@@ -234,10 +239,11 @@ export default {
         api.checkCurrent();
         if(ctx.cfg.submitEnabled!==true || outbox()!==draft.root)throw Error('投稿工具已关闭或目录已更改');
       };
+      let prepared;
       draft.busy=true;
       try {
         checkSource();await api.uploadPermission();
-        const {form,key}=await submission(draft.root,draft.item.folder,scope.signal,api.user.id,marketFolders(api.base));
+        const {form,key}=prepared=await submission(draft.root,draft.item.folder,scope.signal,api.user.id,marketFolders(api.base));
         checkSource();
         if(key!==draft.item.sha256) {
           drafts.delete(draftId);
@@ -248,7 +254,7 @@ export default {
         form.set('metadata',JSON.stringify({...JSON.parse(form.get('metadata')),...agreed}));
         const result=await api.json('packs',form,termsVersion+':'+key);
         drafts.delete(draftId);return result;
-      } finally {draft.busy=false;}
+      } finally {draft.busy=false;await prepared?.cleanup();}
     }
     return {
       id,envPromptVars:()=>null,
@@ -294,7 +300,7 @@ export default {
               const result=await files[method](local,scopeId,...args.slice(1));
               verify(scopeId);return result;
             }
-            const api=await requestClient(method==='fileStart'?undefined:AbortSignal.timeout(['uploadFinish','draftSubmit'].includes(method)?3600000:120000));
+            const api=await requestClient(method==='fileStart'?undefined:AbortSignal.timeout(['uploadFinish','draftSubmit'].includes(method)?21600000:120000));
             verify(scopeId);
             let result;
             if(method==='uploadStart'){await api.uploadPermission();consent(args[1]?.metadata);}
@@ -317,12 +323,26 @@ export default {
             const config = profile(ctx,world);
             const pack = await api.json('packs/' + packId);
             if (pack.status !== 'approved' || !pack.worlds.some(w => w.id === world)) throw Error('作品尚未获准展示，或未声明支持所选 World');
-            if (!Number.isSafeInteger(pack.archiveSize) || pack.archiveSize <= 0 || pack.archiveSize > MAX_ARCHIVE || !/^[a-f\d]{64}$/i.test(pack.sha256)) throw Error('作品大小或校验信息不符合要求');
-            const archive = await bounded(await api.get('packs/' + packId + '/download'),pack.archiveSize);
-            if (archive.length !== pack.archiveSize || createHash('sha256').update(archive).digest('hex') !== pack.sha256.toLowerCase()) throw Error('下载文件校验失败');
-            await api.checkCurrent();
-            const dest = await install(archive,packId,config,signal,api.checkCurrent);
-            return '已安装到 ' + dest + '。重新打开对应 World 的形象列表可选择作品。';
+            if (!Number.isSafeInteger(pack.archiveSize) || pack.archiveSize <= 0 || pack.archiveSize > MAX_DOWNLOAD || !/^[a-f\d]{64}$/i.test(pack.sha256)) throw Error('作品大小或校验信息不符合要求');
+            const dir = await mkdtemp(join(tmpdir(),'workshop-install-'));
+            try {
+              const archive = join(dir,'verified.zip');
+              const digest = createHash('sha256');
+              let size=0;
+              const response = await api.get('packs/' + packId + '/download');
+              await pipeline(response.body, async function* (chunks) {
+                for await (const bytes of chunks) {
+                  size+=bytes.length;
+                  if (size>pack.archiveSize) throw Error('下载超过声明大小');
+                  digest.update(bytes);
+                  yield bytes;
+                }
+              }, createWriteStream(archive,{flags:'wx',mode:0o600}), {signal});
+              if (size!==pack.archiveSize || digest.digest('hex')!==pack.sha256.toLowerCase()) throw Error('下载文件校验失败');
+              await api.checkCurrent();
+              const dest=await install(archive,packId,config,signal,api.checkCurrent);
+              return '已安装到 ' + dest + '。重新打开对应 World 的形象列表可选择作品。';
+            } finally {await rm(dir,{recursive:true,force:true});}
           }
         }));
       }

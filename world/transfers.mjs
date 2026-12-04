@@ -3,13 +3,13 @@ import {mkdtemp,open,rm} from 'node:fs/promises';
 import {openAsBlob} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {MAX_ARCHIVE,slug} from './files.mjs';
+import {MAX_ARCHIVE,MAX_DOWNLOAD,slug} from './files.mjs';
 
 const MiB=1024**2, chunkSize=MiB, lifetime=5*60_000;
 export const binary=(data,mime)=>({$binary:{mime,base64:data.toString('base64')}});
-function file(f,archive) {
-  if (!f || typeof f.name!=='string' || !f.name || f.name.length>180 || /[\\/\u0000-\u001f\u007f]/.test(f.name) ||
-      !Number.isSafeInteger(f.size) || f.size<1 || f.size>(archive?MAX_ARCHIVE:5*MiB) || (archive&&!/\.zip$/i.test(f.name))) throw Error('投稿文件名称或大小不符合要求');
+function file(f,archive,download=false) {
+  if (!f || typeof f.name!=='string' || !f.name || f.name.length>(download?370:360) || /[\\/\u0000-\u001f\u007f]/.test(f.name) ||
+      !Number.isSafeInteger(f.size) || f.size<1 || f.size>(download?MAX_DOWNLOAD:archive?MAX_ARCHIVE:5*MiB)) throw Error('投稿文件名称或大小不符合要求');
   return {name:f.name,size:f.size,received:0};
 }
 
@@ -47,7 +47,7 @@ export function transfers() {
     end:async(scope,id)=>{await drop(use(scope,id));return {ok:true};},
     async fileStart(api,scope,packId) {
       const id=slug(packId),p=await api.json('packs/'+id);
-      const spec=file({size:p.archiveSize,name:p.archiveName},true);
+      const spec=file({size:p.archiveSize,name:p.archiveName},true,true);
       if (!/^[a-f0-9]{64}$/i.test(p.sha256)) throw Error('归档校验信息无效');
       const t=start(scope,'download');
       try {
@@ -62,7 +62,7 @@ export function transfers() {
       const t=use(scope,id,'download');
       return locked(t,async()=>{
         if(t.pending) {
-          try {await api.json('packs/'+t.packId);} catch(e){await drop(t);throw e;}
+          try {await api.json('packs/'+t.packId+'?accessOnly=true');} catch(e){await drop(t);throw e;}
         }
         if(t.last && t.lastOffset===offset)return binary(t.last,'application/zip');
         if(!Number.isSafeInteger(offset)||offset!==t.offset||offset>=t.size)throw Error('下载分块位置无效');
@@ -116,7 +116,7 @@ export function transfers() {
       const t=use(scope,id,'upload');
       const reply=await locked(t,async()=>{
         if(t.files.some(f=>f.received!==f.size))throw Error('请先传完所有文件');
-        touch(t,60*60_000);
+        touch(t,6*60*60_000);
         const form=new FormData();form.append('metadata',t.metadata);
         for(const [index,f] of t.files.entries()) {
           form.append(index?'previews':'archive',await openAsBlob(join(t.dir,String(index))),f.name);

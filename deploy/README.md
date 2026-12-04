@@ -31,17 +31,17 @@ handle_path /avatar-workshop/* {
 
 | 变量 | 默认值 | 用途 |
 | --- | ---: | --- |
-| WORKSHOP_ARCHIVE_MIB | 128 | 单个 ZIP |
-| WORKSHOP_UNPACKED_MIB | 384 | 归档解压后的文件总计 |
-| WORKSHOP_UPLOAD_SLOTS | 2 | 全站并发投稿，每个身份最多一个 |
+| WORKSHOP_ARCHIVE_MIB | 2048 | 单个原文件或 ZIP |
+| WORKSHOP_UNPACKED_MIB | 4096 | 归档解压后的文件总计 |
+| WORKSHOP_UPLOAD_SLOTS | 1 | 全站并发投稿，每个身份最多一个 |
 | WORKSHOP_UPLOADS_PER_DAY | 10 | 单个身份在过去 24 小时的投稿次数 |
-| WORKSHOP_STORAGE_MIB | 4096 | 库存媒体总量，含进行中投稿的预留空间 |
-| WORKSHOP_DISK_RESERVE_MIB | 128 | 上传时须保留的可用空间 |
-| WORKSHOP_DOWNLOADS_PER_DAY | 8 | 每个身份的每日归档请求次数，包含审核员获取归档 |
-| WORKSHOP_USER_DAILY_MIB | 384 | 每个身份每日媒体流量，预览和归档累计 |
-| WORKSHOP_SITE_DAILY_MIB | 2048 | 全站每日媒体流量 |
+| WORKSHOP_STORAGE_MIB | 16384 | 库存媒体总量，含进行中投稿的预留空间 |
+| WORKSHOP_DISK_RESERVE_MIB | 512 | 上传时须保留的可用空间 |
+| WORKSHOP_DOWNLOADS_PER_DAY | 8 | 每个身份的每日归档请求次数，审核员核验他人待审稿免配额 |
+| WORKSHOP_USER_DAILY_MIB | 4096 | 每个身份每日媒体流量，预览和归档累计 |
+| WORKSHOP_SITE_DAILY_MIB | 16384 | 全站每日媒体流量 |
 | WORKSHOP_STREAM_SLOTS | 16 | 全站同时进行的媒体读取 |
-| WORKSHOP_EGRESS_KIB_S | 512 | 全部媒体响应共用的发送速率 |
+| WORKSHOP_EGRESS_KIB_S | 512 | 全部媒体响应共用的发送速率。设为 0 取消工坊限速 |
 
 下载流量限额在 UTC 00:00 重置。传输开始时预留全文件大小，中断仍使用当日预算。已审归档完整传输才计入作品下载榜。部署的 PrivateTmp 临时区和数据根位于有充足空间的主机磁盘，临时拆分挂载时应同时给两个文件系统预留投稿空间。
 

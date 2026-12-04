@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-avatar-workshop",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "description": "公益形象包工坊。浏览、回传预览图、安装已审核形象包、提交制作成果。",
   "keywords": ["cortico-world", "cortico", "avatar"],

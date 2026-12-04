@@ -426,3 +426,141 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test(
+  "raw uploads, directory paths and grouped review work without external previews",
+  enabled,
+  async (t) => {
+    const { mount, request } = await browserFixture(t);
+    const maker = await mount("maker", { width: 390 });
+    const p = maker.page;
+    async function prepare(title) {
+      await p.locator("[data-page=submit]").first().click();
+      const f = p.locator("[data-form=upload]");
+      for (const [name, value] of Object.entries({
+        title,
+        description: "纯文件",
+        source: "自制",
+        originalAuthor: "测试作者",
+        terms: "仅供测试",
+      }))
+        await f.locator("[name=" + name + "]").fill(value);
+      await f.locator("[name=worlds]").selectOption("assets");
+      return f;
+    }
+    async function send(f, title) {
+      await f.locator("[name=redistributionConfirmed]").check();
+      await f.locator("[type=submit]").click();
+      await p.locator("#mine").waitFor();
+      const list = await (await request("maker", "mine")).json();
+      const pack = list.items.find((x) => x.title === title);
+      assert.equal(pack.status, "pending");
+      return (await request("admin", "packs/" + pack.id)).json();
+    }
+    const file = (name) => ({
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from(name),
+    });
+    const first = await prepare("单文件");
+    await first
+      .locator("[data-files]")
+      .setInputFiles([file("a.txt"), file("b.txt")]);
+    await first.locator(".selected-files li").nth(1).waitFor();
+    await acceptTerms(first);
+    await first.locator("[name=redistributionConfirmed]").check();
+    await first.locator("[name=archive]").setInputFiles(file("asset.txt"));
+    await first.getByText("asset.txt", { exact: true }).waitFor();
+    assert.equal(
+      await first.locator("[name=termsAccepted]").isChecked(),
+      false,
+    );
+    assert.equal(
+      await first.locator("[name=redistributionConfirmed]").isChecked(),
+      false,
+    );
+    await first.locator("[name=termsAccepted]").check();
+    const raw = await send(first, "单文件");
+    assert.deepEqual(
+      raw.reviewItems
+        .filter((x) => x.id.startsWith("file-"))
+        .map((x) => x.label),
+      ["asset.txt"],
+    );
+    const { outbox } = await maker.world
+      .webUi()
+      .invoke("market", "marketState", []);
+    const dir = join(outbox, "测试素材");
+    await mkdir(join(dir, "nested"), { recursive: true });
+    for (let n = 0; n < 21; n++)
+      await writeFile(join(dir, "nested", n + ".txt"), "asset " + n);
+    const second = await prepare("文件夹");
+    await second.locator("[data-folder]").setInputFiles(dir);
+    await second.locator(".selected-files li").nth(20).waitFor();
+    assert.ok(
+      await p.evaluate(() => document.body.scrollWidth <= window.innerWidth),
+    );
+    await acceptTerms(second);
+    const folder = await send(second, "文件夹");
+    const entries = folder.reviewItems.filter((x) => x.id.startsWith("file-"));
+    assert.equal(entries.length, 21);
+    assert.ok(entries.every((x) => x.label.startsWith("测试素材/nested/")));
+    const admin = await mount("admin", {
+      // Exercise the large-file branch without downloading a huge fixture.
+      afterInvoke: (method, args, result) =>
+        method === "marketAction" && args[1] === "pack"
+          ? { ...result, archiveSize: 2 * 1024 ** 3 }
+          : result,
+    });
+    const a = admin.page;
+    await a.locator("[data-page=admin]").click();
+    await a.locator('[data-review="' + folder.id + '"]').click();
+    await a.locator("[name=reviewedFiles]").waitFor();
+    await a.evaluate(() => {
+      window.showSaveFilePicker = async () => {
+        throw new DOMException("cancelled", "AbortError");
+      };
+    });
+    await a.locator("[data-review-archive]").click();
+    assert.equal(admin.calls.filter((c) => c.method === "fileStart").length, 0);
+    await a.evaluate(() => {
+      window.parts = [];
+      window.showSaveFilePicker = async () => ({
+        createWritable: async () => ({
+          write: async (blob) => window.parts.push(blob),
+          close: async () => {
+            window.saved = new Blob(window.parts);
+          },
+          abort: async () => {
+            window.parts = [];
+          },
+        }),
+      });
+    });
+    await a.locator("[data-review-archive]").click();
+    await a.waitForFunction(() => window.saved);
+    const bytes = await a.evaluate(async () => [
+      ...new Uint8Array(await window.saved.arrayBuffer()),
+    ]);
+    assert.equal(
+      createHash("sha256").update(Buffer.from(bytes)).digest("hex"),
+      folder.sha256,
+    );
+    for (const box of await a.locator("[name=reviewed]").all())
+      await box.check();
+    await a.locator("[data-act=review-approve]").click();
+    assert.equal(
+      admin.calls.some((c) => c.action === "review"),
+      false,
+    );
+    await a.locator("[name=reviewedFiles]").check();
+    await a.locator("[data-act=review-approve]").click();
+    await a.locator("[data-tab=queue]").waitFor();
+    assert.equal(
+      (await (await request("admin", "packs/" + folder.id)).json()).status,
+      "approved",
+    );
+    assert.deepEqual(maker.errors, []);
+    assert.deepEqual(admin.errors, []);
+  },
+);

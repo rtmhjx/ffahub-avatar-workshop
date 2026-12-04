@@ -340,7 +340,7 @@ test('pending private archive IPC binds to Bot, retries a chunk without a second
   const svc=createServer((q,r)=>{
     if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:subject,kind:'bot'}}));
     assert.equal(q.headers['x-workshop-subject'],subject);
-    if(q.url==='/api/packs/one'){
+    if(q.url==='/api/packs/one'||q.url==='/api/packs/one?accessOnly=true'){
       if(!admin){r.statusCode=404;return r.end('{}');}
       return r.end(JSON.stringify({id:'one',status:'pending',archiveName:'test.zip',archiveSize:bytes.length,
         sha256:valid?createHash('sha256').update(bytes).digest('hex'):'0'.repeat(64)}));

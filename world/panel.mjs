@@ -4,6 +4,9 @@ export const WORKSHOP_TERMS_TEXT =
   "公益形象包工坊投稿协议与风险提示\n\n请特别阅读授权范围、侵权赔偿和平台责任。请有权决定发布本件作品的人亲自核对资料和文件，逐件勾选同意。如使用 Bot，请由实际决定投稿的人或其有权代表的组织承担上传者义务。Bot 的绑定或工具自动打包不能代替本人确认。依法需要监护人同意的，请先取得同意。\n\n一、免费与非营利\n工坊为用户提供文件存储、审核、展示与下载服务，按非营利原则运营。发布及下载免费，平台不收取佣金。作品的权利仍归各权利人所有。免费、公益、公开可见、注明出处或通过审核，均不能代替必要的授权。\n\n二、逐件填写与核对\n上传者应如实标明原作者、来源、适配 World 和使用许可。写清是否允许商用、修改、二次分发，以及署名方式、其他限制和第三方素材的单独条款。转载或改编须注明授权依据，保留可核验的证明。核对模型、贴图、预览图、字体、音乐、代码、人物肖像、声音及商标。依法标识生成合成内容。禁止提交侵权、违法、恶意程序、账号密钥或未经允许的个人信息。权利不清、材料互相冲突或无权公开下载的作品请勿投稿。\n\n三、有限授权\n上传者确认有权向工坊授予非独占、免费的许可，仅为本服务存储和备份、审核、制作预览、展示、通过网络提供下载，并按作品许可供用户使用。上传者可请求停止分发。工坊可依法保留必要的审核和争议证据。下载者须遵守作品及第三方许可，超出许可范围的使用须另获授权。\n\n四、上传者责任\n上传者对自己提交的文件、权利声明、许可范围和发布行为负责。因其违法、侵权、虚假声明或违约造成损害，应依法停止侵害、配合处理，并承担可归责于其行为的赔偿及合理维权费用。依法应承担的行政、刑事责任由有权机关认定。平台或其他人对自身行为依法承担相应责任。\n\n五、审核范围与风险\n审核不能保证权属、兼容性或代码安全。安装前请核对来源、权限和目标 World，备份重要数据。平台可依法拒绝发布、暂停下载或下架。平台仍须履行依法应尽的通知处理和侵权防范义务。本协议不排除人身损害责任、故意或重大过失造成财产损失的责任，以及其他依法不得免除的责任。\n\n六、侵权通知与申诉\n权利人或其代理人可发邮件至 rtmhjx@gmail.com，注明作品编号或链接、争议内容、真实身份和联系方式，并附权属及侵权初步证据。上传者申诉、下架请求或条款咨询也可使用此邮箱。请勿在公开页面上传身份证件、住址或未公开的授权材料。平台将依法及时采取必要措施并转送通知。上传者可提交附真实身份和初步证据的不侵权声明，平台依法转送并处理恢复事宜。错误通知造成损害的，通知人依法承担责任。\n\n七、同意记录\n工坊为核验授权及处理争议，保存本次投稿账号、作品编号、同意时间、协议版本及原文校验值。公开署名以作品页为准。对条款有疑问，可在提交前请求运营者说明。更新后的协议适用于此后确认的投稿。\n";
 
 const PANEL_CSS = `
+.selected-files{margin:6px 0;padding:2px 2px 2px 24px;overflow:auto;max-height:200px;font-size:12px;overflow-wrap:anywhere}
+.file-actions{display:flex;flex-wrap:wrap;gap:8px}
+
 .cw .cw-terms,.cw .cw-terms-page{background:var(--cw-soft);border:1px solid var(--cw-line);border-radius:var(--cw-r);padding:12px}
 .cw .cw-terms summary{cursor:pointer;color:var(--cw-ink);font-weight:650}
 .cw .cw-terms article,.cw .cw-terms-page article{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cw-ink);font-size:14px;line-height:1.8;margin-top:10px}
@@ -1030,7 +1033,7 @@ const marketView = {
                 文件: d.archiveName + " · " + size(d.archiveSize),
                 预览: d.previewCount
                   ? `${d.previewCount} 张，封面为第 ${Number(m.coverIndex || 0) + 1} 张`
-                  : "使用 ZIP 中的 logo.png",
+                  : "自动提取或使用默认封面",
                 "整份投稿 SHA-256": d.sha256,
               };
               item.className = "cw-prepared-item";
@@ -1137,10 +1140,18 @@ const marketView = {
               revision: 0,
             };
           const u = s.upload;
-          content().innerHTML = `${head("CREATOR DESK", "分享你的作品", "ZIP 最大 128 MiB；预览可选 0–9 张 PNG/JPEG/WebP，单张最大 5 MiB。无预览时尝试从 ZIP/logo.png 推导。")}<section class="panel cw-prepared">
+          content().innerHTML = `${head("CREATOR DESK", "分享你的作品", "可上传单个文件、ZIP、多个文件或文件夹。单包最大 2 GiB，展开后最大 4 GiB。重新选择会替换当前文件。投稿资格由 FFAHub 单独核验，需将 Bot 绑定人类主要管理员。")}<section class="panel cw-prepared">
               <header><strong>模型准备的投稿草稿</strong><button type="button" class="link" data-act="prepared-refresh">刷新草稿</button></header>
               <div data-prepared-list></div>
-            </section><form class="form" data-form="upload"><div class="formgrid"><div class="field span"><label>作品名称 *</label><input name="title" required maxlength="100" value="${esc(u.title)}"></div><div class="field span"><label>作品简介 *</label><textarea name="description" required maxlength="3000">${esc(u.description)}</textarea></div><div class="field"><label>原作者 *</label><input name="originalAuthor" required value="${esc(u.originalAuthor)}"></div><div class="field"><label>来源 *</label><input name="source" required value="${esc(u.source)}"></div><div class="field span"><label>作品使用许可与限制 *</label><textarea name="terms" required maxlength="2000">${esc(u.terms)}</textarea></div><div class="field"><label>World *</label><select name="worlds" multiple size="4">${s.worlds.map((w) => `<option value="${esc(w.id)}" ${u.worlds.includes(w.id) ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div><div class="field"><label>标签</label><input name="tags" value="${esc(u.tags)}" placeholder="逗号分隔"></div><div class="field span"><label>ZIP 文件 *</label><div class="upload"><label class="file-picker"><span>${u.archive ? "更换 ZIP" : "选择 ZIP"}</span><input type="file" name="archive" accept=".zip,application/zip" aria-label="选择 ZIP 归档"></label><div class="filelist" id="archive-list">${u.archive ? `<div class="file"><span>${esc(u.archive.name)} · ${size(u.archive.size)}</span><button type="button" data-remove-archive>移除</button></div>` : ""}</div></div></div><div class="field span"><label>预览图片</label><div class="upload"><label class="file-picker"><span>${u.previews.length ? "重新选择预览图" : "选择预览图"}</span><input type="file" name="previews" multiple accept="image/png,image/jpeg,image/webp" aria-label="选择预览图"></label><div class="filelist" id="preview-list">${draftPreviewMarkup(u)}</div></div></div><div class="field span"><label>封面</label><select name="coverIndex">${u.previews.length ? "" : '<option value="0">从 ZIP/logo.png 推导</option>'}${u.previews.map((f, i) => `<option value="${i}" ${u.coverIndex === i ? "selected" : ""}>第 ${i + 1} 张 · ${esc(f.name)}</option>`).join("")}</select><small class="help">封面序号从 0 开始，显示顺序与预览顺序一致。</small></div>${consentMarkup(u)}</div><div class="actions"><button class="btn" type="submit" disabled>提交审核</button><button class="btn alt" type="button" data-act="draft-clear">清空草稿</button></div><div id="upload-progress"></div></form>`;
+            </section><form class="form" data-form="upload"><div class="formgrid"><div class="field span"><label>作品名称 *</label><input name="title" required maxlength="100" value="${esc(u.title)}"></div><div class="field span"><label>作品简介 *</label><textarea name="description" required maxlength="3000">${esc(u.description)}</textarea></div><div class="field"><label>原作者 *</label><input name="originalAuthor" required value="${esc(u.originalAuthor)}"></div><div class="field"><label>来源 *</label><input name="source" required value="${esc(u.source)}"></div><div class="field span"><label>作品使用许可与限制 *</label><textarea name="terms" required maxlength="2000">${esc(u.terms)}</textarea></div><div class="field"><label>World *</label><select name="worlds" multiple size="4">${s.worlds.map((w) => `<option value="${esc(w.id)}" ${u.worlds.includes(w.id) ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div><div class="field"><label>标签</label><input name="tags" value="${esc(u.tags)}" placeholder="逗号分隔"></div><small class="help span">普通桌宠不要求 Live2D。可直接导入的完整形象请选择桌宠。需要深深额外动作拓展的请选择对应分区。深深完整版可整包送审。安装或导入前请核对作者说明，保留资源相对路径。图片、文档等请选择通用素材，无需清单，不自动安装。</small><div class="field span"><label>作品文件 *</label><div class="upload"><div class="file-actions"><label class="file-picker"><span>单文件或 ZIP</span><input type="file" name="archive" aria-label="选择单文件或 ZIP"></label>
+              <label class="file-picker"><span>多个文件</span><input type="file" multiple data-files aria-label="选择多个文件"></label>
+              <label class="file-picker"><span>文件夹</span><input type="file" multiple webkitdirectory data-folder aria-label="选择文件夹"></label></div>
+             <div class="filelist" id="archive-list" aria-live="polite">${
+               u.archive
+                 ? `<div class="file"><span>${esc(u.archive.name)} · ${size(u.archive.size)} · 已选 ${u.filePaths.length} 个文件</span><button type="button" data-remove-archive>移除</button></div>
+               <ul class="selected-files" tabindex="0">${u.filePaths.map((path) => `<li>${esc(path)}</li>`).join("")}</ul>`
+                 : ""
+             }</div></div></div><div class="field span"><label>预览图片（可选）</label><small class="help">预览可选 0–9 张 PNG、JPEG 或 WebP，每张最大 5 MiB。未选图时按顺序尝试根目录 logo.png、三层内唯一 figure.json 的 thumb、包内唯一 logo.png 或唯一位图。没有合适图片时使用默认封面。</small><div class="upload"><label class="file-picker"><span>${u.previews.length ? "重新选择预览图" : "选择预览图"}</span><input type="file" name="previews" multiple accept="image/png,image/jpeg,image/webp" aria-label="选择预览图"></label><div class="filelist" id="preview-list">${draftPreviewMarkup(u)}</div></div></div><div class="field span"><label>封面</label><select name="coverIndex">${u.previews.length ? "" : '<option value="0">自动提取或使用默认封面</option>'}${u.previews.map((f, i) => `<option value="${i}" ${u.coverIndex === i ? "selected" : ""}>第 ${i + 1} 张 · ${esc(f.name)}</option>`).join("")}</select><small class="help">可从上传的预览图中任选一张作为封面。</small></div>${consentMarkup(u)}</div><div class="actions"><button class="btn" type="submit" disabled>提交审核</button><button class="btn alt" type="button" data-act="draft-clear">清空草稿</button></div><div id="upload-progress"></div></form>`;
           const f = content().querySelector('[data-form="upload"]');
           f.addEventListener("input", (e) => {
             const n = e.target.name;
@@ -1172,20 +1183,31 @@ const marketView = {
             u.revision++;
             s.uploadKey = null;
           });
-          f.elements.archive.addEventListener("change", (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            if (file.size > 128 * 1024 * 1024) {
-              note("ZIP 超过 128 MiB 限制。", "error");
-              e.target.value = "";
-              return;
-            }
-            u.archive = file;
-            u.revision++;
-            s.uploadKey = null;
-            revoke();
-            renderSubmit();
-          });
+          for (const picker of f.querySelectorAll(".file-actions input")) {
+            picker.addEventListener("change", async () => {
+              const files = Array.from(picker.files || []);
+              if (!files.length || f.inert || s.busy.has("upload")) return;
+              u.archive = null;
+              u.filePaths = [];
+              u.revision++;
+              s.uploadKey = null;
+              f.inert = true;
+              f.querySelector("#archive-list").textContent = "正在整理文件…";
+              try {
+                const file = await prepareWorkshopFiles(files);
+                if (!alive() || !f.isConnected || s.upload !== u) return;
+                u.archive = file;
+                u.filePaths = files.map((x) => x.webkitRelativePath || x.name);
+              } catch (error) {
+                if (alive() && f.isConnected) note(err(error), "error");
+              } finally {
+                if (alive() && f.isConnected && s.upload === u) {
+                  revoke();
+                  renderSubmit();
+                }
+              }
+            });
+          }
           f.elements.previews.addEventListener("change", (e) => {
             const files = [...(e.target.files || [])];
             if (
@@ -1529,6 +1551,38 @@ const marketView = {
                 { id: "archive", label: "已核对 ZIP 文件、内容和目标 World" },
                 { id: "rights", label: "已核对署名、来源、再分发许可与限制" },
               ];
+        function reviewGroups(items) {
+          const files = items.filter((x) => /^file-[0-9]+$/.test(x.id));
+          const group = files.length > 20;
+          return (
+            items
+              .filter((x) => !group || !/^file-[0-9]+$/.test(x.id))
+              .map(
+                (x) =>
+                  `<label><input type="checkbox" name="reviewed" value="${esc(x.id)}"> ${esc(x.label || x.name || x.id)}</label>`,
+              )
+              .join("") +
+            (group
+              ? `<ul class="selected-files" tabindex="0" aria-label="待审核文件清单">${files.map((x) => `<li>${esc(x.label)}</li>`).join("")}</ul>
+        <label><input type="checkbox" name="reviewedFiles"> 我已逐一核对上方 ${files.length} 个文件</label>`
+              : "")
+          );
+        }
+        function selectedChecks(box, items) {
+          const ids = new Set(
+            [...box.querySelectorAll("[name=reviewed]:checked")].map(
+              (x) => x.value,
+            ),
+          );
+          const allFiles = box.querySelector("[name=reviewedFiles]")?.checked;
+          return items
+            .filter(
+              (x) =>
+                ids.has(String(x.id)) ||
+                (allFiles && /^file-[0-9]+$/.test(x.id)),
+            )
+            .map((x) => x.id);
+        }
         const reviewDetail = async (id) => {
           if (!canReview()) return;
           const token = ++s.seq;
@@ -1544,16 +1598,7 @@ const marketView = {
               return;
             }
             s.reviewPack = p;
-            content().innerHTML = `<div class="actions"><button class="link" data-act="review-back">← 返回审核队列</button>${badge(p.status)}<button class="btn alt" data-review-archive="${esc(p.id)}">下载待审 ZIP</button></div>${head("REVIEW", "审核核对", p.reviewItems?.length ? "通过前请逐项核对服务端提供的审核项目。" : "旧版工坊未提供逐项清单。请人工核对下列项目，权利不清或材料不足时退回。")}<div class="layout"><section class="panel"><div class="detailcover">${p.previewCount ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("没有预览", "")}</div><div class="thumbs">${Array.from({ length: Math.min(9, Number(p.previewCount || 0)) }, (_, i) => `<button class="thumb" data-preview="${i}" aria-label="查看预览 ${i + 1}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h2 class="title">${esc(p.title)}</h2><div class="kv">投稿主体：<b>${esc(p.author?.name || "")} · ${esc(p.author?.id || "")}</b></div><p class="desc">${esc(p.description || "")}</p><div class="kv">原作者：<b>${esc(p.originalAuthor || "未填写")}</b></div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="chips">${(p.worlds || []).map((w) => `<span class="chip">${esc(w.name)}</span>`).join("")}${(p.tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div><div class="kv">ZIP：<b>${esc(p.archiveName || "")}</b> · ${size(p.archiveSize)}</div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside class="panel"><h3>审核项目</h3><form class="field" data-form="review">${reviewChecks(
-              p,
-            )
-              .map(
-                (x) =>
-                  `<label><input type="checkbox" name="reviewed" value="${esc(x.id)}"> ${esc(x.label || x.name || x.id)}</label>`,
-              )
-              .join(
-                "",
-              )}<label>退回理由（退回必填）</label><textarea name="reason"></textarea><div class="actions"><button class="btn" type="button" data-act="review-approve">核对完成并通过</button><button class="btn danger" type="button" data-act="review-reject">退回投稿</button></div></form></aside></div>`;
+            content().innerHTML = `<div class="actions"><button class="link" data-act="review-back">← 返回审核队列</button>${badge(p.status)}<button class="btn alt" data-review-archive="${esc(p.id)}">下载待审 ZIP</button></div>${head("REVIEW", "审核核对", p.reviewItems?.length ? "通过前请逐项核对服务端提供的审核项目。" : "旧版工坊未提供逐项清单。请人工核对下列项目，权利不清或材料不足时退回。")}<div class="layout"><section class="panel"><div class="detailcover">${p.previewCount ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("没有预览", "")}</div><div class="thumbs">${Array.from({ length: Math.min(9, Number(p.previewCount || 0)) }, (_, i) => `<button class="thumb" data-preview="${i}" aria-label="查看预览 ${i + 1}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h2 class="title">${esc(p.title)}</h2><div class="kv">投稿主体：<b>${esc(p.author?.name || "")} · ${esc(p.author?.id || "")}</b></div><p class="desc">${esc(p.description || "")}</p><div class="kv">原作者：<b>${esc(p.originalAuthor || "未填写")}</b></div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="chips">${(p.worlds || []).map((w) => `<span class="chip">${esc(w.name)}</span>`).join("")}${(p.tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div><div class="kv">ZIP：<b>${esc(p.archiveName || "")}</b> · ${size(p.archiveSize)}</div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside class="panel"><h3>审核项目</h3><form class="field" data-form="review">${reviewGroups(reviewChecks(p))}<label>退回理由（退回必填）</label><textarea name="reason"></textarea><div class="actions"><button class="btn" type="button" data-act="review-approve">核对完成并通过</button><button class="btn danger" type="button" data-act="review-reject">退回投稿</button></div></form></aside></div>`;
             wireGallery(p, token);
           } catch (e) {
             if (token === s.seq) content().innerHTML = fail(e);
@@ -1564,16 +1609,14 @@ const marketView = {
             f = content().querySelector('[data-form="review"]');
           if (!reviewable(p) || !f || s.page !== "review") return;
           const reason = f.elements.reason.value.trim(),
-            reviewed = [...f.querySelectorAll('[name="reviewed"]:checked')].map(
-              (x) => x.value,
-            );
+            reviewed = selectedChecks(f, reviewChecks(p));
           if (decision === "reject" && !reason) {
             note("退回时必须填写理由。", "error");
             return;
           }
           if (
             decision === "approve" &&
-            reviewChecks(p).some((x) => !reviewed.includes(String(x.id)))
+            reviewChecks(p).length !== reviewed.length
           ) {
             note("请先勾选全部审核项目。", "error");
             return;
@@ -1637,46 +1680,72 @@ const marketView = {
         const download = async (id) => {
           if (s.busy.has("download")) return;
           s.busy.add("download");
-          const scope = s.scope;
-          let transferId = null;
+          const scope = s.scope, win = doc.defaultView;
+          const pack = s.page === "review" ? s.reviewPack : s.detail;
+          const progress = doc.createElement("p");
+          progress.className = "help";
+          progress.setAttribute("role","status");
+          let transferId, writer;
           try {
+            // Ask while the click still grants user activation, before the
+            // server reserves bandwidth. Cancelling consumes no quota.
+            if (pack?.archiveSize >= 64 * 1024 * 1024 && win.showSaveFilePicker) {
+              let handle;
+              try {
+                handle = await win.showSaveFilePicker({
+                  suggestedName: pack.archiveName || "cortico-pack.zip",
+                  types: [{description:"ZIP",accept:{"application/zip":[".zip"]}}],
+                });
+              } catch (e) {
+                if (e.name === "AbortError") return;
+                if (!["SecurityError","NotSupportedError"].includes(e.name)) throw e;
+              }
+              if(handle) writer=await handle.createWritable();
+            }
+            if(!alive()) return;
+            progress.textContent = "正在准备下载…";
+            host.querySelector(".main").prepend(progress);
             const start = await invoke("fileStart", [scope, id]);
             transferId = start?.transferId;
-            if (transferId)
-              ctx.notifyOnUnmount?.("transferEnd", [scope, transferId]);
             if (!transferId) throw Error("下载服务未返回传输编号。");
+            ctx.notifyOnUnmount?.("transferEnd", [scope, transferId]);
+            if(!Number.isSafeInteger(start.size) || start.size<1 || start.size>2*1024**3)
+              throw Error("下载大小无效或超出 2 GiB 限制。");
             const chunks = [];
             let offset = 0;
             while (offset < start.size) {
-              if (!alive() || scope !== s.scope)
-                throw Error("下载已取消或身份已切换。");
-              const blob = await binary("filePart", [
-                scope,
-                transferId,
-                offset,
-              ]);
-              if (!(blob instanceof Blob) || !blob.size)
-                throw Error("下载分片为空。");
-              chunks.push(blob);
+              if (!alive() || scope !== s.scope) throw Error("下载已取消或身份已切换。");
+              const blob = await binary("filePart",[scope,transferId,offset]);
+              if (!(blob instanceof Blob) || !blob.size || offset + blob.size > start.size)
+                throw Error("下载分片大小无效。");
+              if(writer) await writer.write(blob);
+              else chunks.push(blob);
               offset += blob.size;
+              progress.textContent = `正在下载 ${size(offset)} / ${size(start.size)}`;
             }
-            const url = URL.createObjectURL(new Blob(chunks)),
-              a = doc.createElement("a");
-            a.href = url;
-            a.download = start.name || "cortico-pack.zip";
-            a.hidden = true;
-            root.append(a);
-            a.click();
-            a.remove();
-            URL.revokeObjectURL(url);
-            note("文件已准备完成。");
+            if (!alive() || scope !== s.scope) throw Error("下载已取消或身份已切换。");
+            if(writer) {
+              await writer.close();
+              writer=null;
+            } else {
+              // Compose Blob parts without copying the archive into a JS buffer.
+              const url = URL.createObjectURL(new Blob(chunks,{type:"application/zip"}));
+              const a = doc.createElement("a");
+              a.href=url;
+              a.download=start.name||"cortico-pack.zip";
+              a.hidden=true;
+              root.append(a);
+              a.click();
+              a.remove();
+              win.setTimeout(()=>URL.revokeObjectURL(url),1000);
+            }
+            if(alive()) note("文件已准备完成。");
           } catch (e) {
-            note(err(e), "error");
+            if(alive()) note(err(e),"error");
           } finally {
-            if (transferId)
-              try {
-                await invoke("transferEnd", [scope, transferId]);
-              } catch {}
+            if(writer) try { await writer.abort(); } catch {}
+            if(transferId) try { await invoke("transferEnd",[scope,transferId]); } catch {}
+            progress.remove();
             s.busy.delete("download");
           }
         };
@@ -2127,3 +2196,81 @@ async function mount(ctx) {
   return { unmount: destroy };
 }
 export default { panels: { market: { mount } } };
+
+// Shared by the standalone upload page and Cortico's self-contained panel.
+// ZIP32, stored, UTF-8. Read only the user-selected files and never run their code.
+async function prepareWorkshopFiles(selected) {
+  const files = Array.from(selected);
+  const max = 2 * 1024 ** 3;
+  if (!files.length || files.length > 4096) throw Error('请选择 1–4096 个文件');
+  const names = new Map(), utf8 = new TextEncoder();
+  let contents = 0, estimated = 22, directorySize = 0;
+  const entries = files.map(file => {
+    const path = file.webkitRelativePath || file.name;
+    const segments = path.split('/');
+    if (path.length > 500 || segments.length > 32 || segments.at(-1) !== file.name)
+      throw Error('文件路径过长或无效');
+    for (let i = 0; i < segments.length; i++) {
+      const p = segments[i];
+      if (!p || /[\\\x00-\x1f\x7f<>:"|?*]|[ .]$/.test(p) ||
+          /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|(?:com|lpt)[1-9¹²³])$/i.test(p.split('.')[0].trimEnd()) ||
+          /^(?:\.git|\.env(?:\..*)?|\.ssh|\.npmrc|id_rsa|id_ed25519)$/i.test(p))
+        throw Error('请移除无效路径、账号配置或私密文件：' + path);
+      const spelling = segments.slice(0,i+1).join('/');
+      const key = spelling.normalize('NFC').toUpperCase(), leaf = i === segments.length - 1;
+      const prior = names.get(key);
+      if (prior && (prior.leaf || leaf || spelling !== prior.spelling))
+        throw Error('文件路径冲突：' + path);
+      names.set(key,{leaf,spelling});
+    }
+    const name = utf8.encode(path);
+    contents += file.size;
+    directorySize += 46 + name.length;
+    estimated += 76 + name.length * 2 + file.size;
+    return {file,name};
+  });
+  if (!contents) throw Error('文件内容为空');
+  if (files.length === 1 && !files[0].webkitRelativePath) {
+    if(contents > max) throw Error('单份投稿不能超过 2 GiB');
+    return files[0];
+  }
+  if (estimated > max || directorySize > 2 * 1024 * 1024)
+    throw Error('文件夹打包超限。请先压缩为不超过 2 GiB 的 ZIP 或拆为独立作品');
+  const table = Uint32Array.from({length:256}, (_,i) => {
+    for (let bit=0;bit<8;bit++) i = i & 1 ? (i>>>1)^0xedb88320 : i>>>1;
+    return i;
+  });
+  const local = [], central = [];
+  let offset = 0;
+  function record(size, signature) {
+    const data = new DataView(new ArrayBuffer(size));
+    data.setUint32(0,signature,true);
+    return data;
+  }
+  for (const {file,name} of entries) {
+    let crc = -1;
+    for (let pos=0;pos<file.size;pos+=1024*1024) {
+      const bytes = new Uint8Array(await file.slice(pos,pos+1024*1024).arrayBuffer());
+      for (const byte of bytes) crc = (crc>>>8) ^ table[(crc^byte)&255];
+    }
+    const a = record(30,0x04034b50), b = record(46,0x02014b50);
+    b.setUint16(4,20,true);
+    b.setUint32(42,offset,true);
+    for (const [r,i] of [[a,4],[b,6]]) {
+      r.setUint16(i,20,true);
+      r.setUint16(i+2,0x800,true);
+      r.setUint16(i+8,33,true);
+      r.setUint32(i+10,~crc,true);
+      r.setUint32(i+14,file.size,true);
+      r.setUint32(i+18,file.size,true);
+      r.setUint16(i+22,name.length,true);
+    }
+    local.push(a.buffer,name,file);
+    central.push(b.buffer,name);
+    offset += 30 + name.length + file.size;
+  }
+  const end = record(22,0x06054b50);
+  end.setUint16(8,files.length,true); end.setUint16(10,files.length,true);
+  end.setUint32(12,directorySize,true); end.setUint32(16,offset,true);
+  return new File([...local,...central,end.buffer],'workshop-files.zip',{type:'application/zip'});
+}

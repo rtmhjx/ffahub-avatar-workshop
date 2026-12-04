@@ -1,14 +1,18 @@
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, openAsBlob, constants } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, realpath } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, rename, rm, realpath } from 'node:fs/promises';
 import { join, dirname, isAbsolute, relative, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { crc32 } from 'node:zlib';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
 
 const MiB = 1024 ** 2;
-export const MAX_ARCHIVE = 128 * MiB;
-const MAX_UNPACKED = 384 * MiB;
+export const MAX_ARCHIVE = 2048 * MiB;
+export const MAX_DOWNLOAD = MAX_ARCHIVE + 2048; // single-file ZIP envelope
+const MAX_UNPACKED = 4096 * MiB;
 const MAX_ENTRIES = 4096;
 const blockedDevice = /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i;
 
@@ -29,55 +33,89 @@ export function slug(value) {
   return value;
 }
 
-async function childFile(root, parts, limit) {
+async function fileInfo(root, parts, limit) {
   const path = join(root, ...parts);
-  const actual = await realpath(path);
-  const rel = relative(root, actual);
-  if (rel !== parts.join(sep) || rel.startsWith('..' + sep) || isAbsolute(rel)) throw Error('投稿区不接受链接');
   const info = await lstat(path);
   if (!info.isFile() || info.nlink > 1 || info.size > limit) throw Error('文件类型或大小不符合要求');
-  const bytes = await readFile(path);
-  if (bytes.length > limit) throw Error('文件过大');
-  return bytes;
+  const rel = relative(root, await realpath(path));
+  if (rel !== parts.join(sep) || isAbsolute(rel)) throw Error('投稿区不接受链接');
+  return info;
 }
 
-async function prepareZip(payload, signal) {
-  const zip = new yazl.ZipFile();
-  const chunks = [];
-  let total = 0, count = 0, packed = 0;
-  const done = (async () => {
-    for await (const chunk of zip.outputStream) {
-      packed += chunk.length;
-      if (packed > MAX_ARCHIVE) throw Error('压缩包超过 128 MiB');
-      chunks.push(chunk);
+// Check the descriptor as well as the name. ZIP input is opened lazily, possibly
+// long after walking the directory. Bound even a file that grows while reading.
+async function* chunks(root, parts, info, signal) {
+  signal?.throwIfAborted();
+  const fd = await open(join(root,...parts), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  function unchanged(now) {
+    if (!now.isFile() || now.nlink !== 1 || now.dev !== info.dev || now.ino !== info.ino ||
+        now.size !== info.size || now.mtimeMs !== info.mtimeMs) throw Error('打包时文件发生变化，请重试');
+  }
+  try {
+    unchanged(await fd.stat());
+    unchanged(await fileInfo(root,parts,info.size));
+    if (info.size) {
+      for await (const bytes of fd.createReadStream({end:info.size-1, autoClose:false})) {
+        signal?.throwIfAborted();
+        yield bytes;
+      }
     }
-  })();
-  done.catch(() => {});
+    unchanged(await fd.stat());
+  } finally { await fd.close(); }
+}
+
+async function childFile(root, parts, limit) {
+  const info = await fileInfo(root,parts,limit);
+  return Buffer.concat(await Array.fromAsync(chunks(root,parts,info)));
+}
+
+async function prepareZip(payload, output, signal) {
+  let total = 0, count = 0;
+  const files = [];
   async function walk(dir, prefix) {
     const entries=await readdir(dir, { withFileTypes: true });
     entries.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const seen = new Set();
     for (const item of entries) {
       signal?.throwIfAborted();
-      const name = [...prefix, item.name];
-      safePath(name.join('/'));
+      const parts = [...prefix, item.name];
+      safePath(parts.join('/'));
       if (++count > MAX_ENTRIES) throw Error('产物条目过多');
       if (item.isSymbolicLink() || item.name.startsWith('.')) throw Error('产物中包含链接或隐藏文件');
-      if (item.isDirectory()) await walk(join(dir, item.name), name);
+      const key = item.name.normalize('NFC').toUpperCase();
+      if (seen.has(key)) throw Error('产物文件名冲突');
+      seen.add(key);
+      if (item.isDirectory()) await walk(await directory(dir, item.name), parts);
       else {
-        const bytes = await childFile(payload, name, MAX_UNPACKED - total);
-        total += bytes.length;
-        zip.addBuffer(bytes, name.join('/'), { mode:0o100644,mtime:new Date(2000,0,1),forceDosTimestamp:true });
+        const info = await fileInfo(payload, parts, MAX_UNPACKED - total);
+        total += info.size;
+        files.push({parts,info});
       }
     }
   }
+  await walk(payload, []);
+  if (!total) throw Error('产物目录为空');
+  const zip = new yazl.ZipFile();
+  let input;
+  zip.on('error', error => zip.outputStream.destroy(error));
+  const written = output(zip.outputStream);
   try {
-    await walk(payload, []);
-    if (!total) throw Error('产物目录为空');
+    for (const {parts,info} of files) {
+      zip.addReadStreamLazy(parts.join('/'), {
+        mode:0o100644,mtime:new Date(2000,0,1),forceDosTimestamp:true,size:info.size
+      }, ready => {
+        if (zip.outputStream.destroyed) return ready(Error('打包已停止'));
+        input = Readable.from(chunks(payload,parts,info,signal), {objectMode:false});
+        input.on('error', error => zip.emit('error',error));
+        ready(null,input);
+      });
+    }
     zip.end();
-    await done;
-    return Buffer.concat(chunks, packed);
+    await written;
   } finally {
+    input?.destroy();
     zip.outputStream.destroy();
+    await written.catch(()=>{});
   }
 }
 
@@ -132,16 +170,45 @@ export async function submission(outbox, folder, signal, owner, marketDirs=[]) {
     form.append('previews', new Blob([bytes], {type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext)}), name);
   }
   if (names.includes('archive.zip') === names.includes('payload')) throw Error('投稿目录需在 archive.zip 与 payload/ 中选一个');
-  const archive = names.includes('archive.zip') ? await childFile(stage, ['archive.zip'], MAX_ARCHIVE) :
-    await prepareZip(await directory(stage, 'payload'), signal);
-  record(archive);
-  form.set('metadata', canonical);
-  form.set('archive', new Blob([archive], {type:'application/zip'}), slug(folder) + '.zip');
-  return {form,key:digest.digest('hex')};
+  const scratch = await mkdtemp(join(tmpdir(),'avatar-workshop-'));
+  const path = join(scratch,'archive.zip');
+  const cleanup = () => rm(scratch,{recursive:true,force:true,maxRetries:5});
+  try {
+    const sha = createHash('sha256');
+    let size = 0;
+    const output = source => pipeline(source, async function* (stream) {
+      for await (const bytes of stream) {
+        size += bytes.length;
+        if (size > MAX_ARCHIVE) throw Error('压缩包超过 2 GiB');
+        sha.update(bytes);
+        yield bytes;
+      }
+    }, createWriteStream(path,{mode:0o600,flags:'wx'}),{signal});
+    if (names.includes('archive.zip')) {
+      const parts = ['archive.zip'];
+      const info = await fileInfo(stage,parts,MAX_ARCHIVE);
+      await output(chunks(stage,parts,info,signal));
+    } else {
+      await prepareZip(await directory(stage,'payload'),output,signal);
+    }
+    if (!size) throw Error('提交文件为空');
+    signal?.throwIfAborted();
+    const sha256 = sha.digest('hex');
+    record(Buffer.from('sha256:' + sha256));
+    form.set('metadata', canonical);
+    form.set('archive', await openAsBlob(path,{type:'application/zip'}), folder + '.zip');
+    return {form,key:digest.digest('hex'),sha256,cleanup};
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
 }
 
 async function extract(archive, dir, marker, signal) {
-  const zip = await yauzl.fromBufferPromise(archive, {strictFileNames:true});
+  const fromPath = typeof archive === 'string';
+  const size = fromPath ? (await lstat(archive)).size : archive.byteLength;
+  if (size > MAX_DOWNLOAD) throw Error('压缩包超过下载限额');
+  const zip = await (fromPath ? yauzl.openPromise : yauzl.fromBufferPromise)(archive, {strictFileNames:true});
   const found = [];
   const keys = new Map();
   let count = 0, total = 0;
@@ -171,38 +238,148 @@ async function extract(archive, dir, marker, signal) {
       else {
         await mkdir(dirname(dest), {recursive:true});
         const stream = await zip.openReadStreamPromise(entry);
+        let crc = 0;
+        stream.on('data', bytes => { crc = crc32(bytes,crc); });
         await pipeline(stream, createWriteStream(dest, {flags:'wx',mode:0o600}), {signal});
+        if (crc !== entry.crc32) throw Error('ZIP 文件校验失败');
         if (parts.at(-1) === marker && parts.length <= 4) found.push(dirname(dest));
       }
     }
   } finally { zip.close(); }
-  if (found.length !== 1) throw Error('安装需要一个带有 ' + marker + ' 的形象包，最多三层外目录');
-  return found[0];
+  // Coopanion stops the search when the current directory has a manifest.
+  const roots = new Set(found);
+  const candidates = found.filter(path => {
+    while (path !== dir) {
+      path = dirname(path);
+      if (roots.has(path)) return false;
+    }
+    return true;
+  });
+  if (candidates.length !== 1) throw Error('安装需要一个带有 ' + marker + ' 的形象包，最多三层外目录');
+  return candidates[0];
 }
 
 export function profile(ctx, target) {
-  if (target === 'desktop-pet') return {root:ctx.cfg.figuresDir || join(ctx.dataDir, 'figures'), marker:'figure.json', pet:true};
+  if (target === 'assets') throw Error('通用素材只支持手动下载');
+  if (target === 'desktop-pet' || target === 'extra-actions') return {root:ctx.cfg.figuresDir || join(ctx.dataDir, 'figures'), marker:'figure.json', pet:true};
   const profiles = JSON.parse(ctx.cfg.installProfiles || '{}');
   const entry = Object.hasOwn(profiles, slug(target)) && profiles[target];
   if (!entry || !isAbsolute(entry.directory) || safePath(entry.marker).length !== 1) throw Error('此 World 尚未配置本机目录和格式标志文件');
   return {root:entry.directory,marker:entry.marker,pet:false};
 }
 
+// Independent static implementation of the acceptance rules in Pal-AI-Lab/Coopanion
+// 8d3b478fcd37d735608e2a9b12a36ce1762636e2, desktop-pet/src/{packs,pack-import}.ts.
+// Leave optional capabilities unknown to that version in the original file.
+// Never import a pack module or host code to validate a downloaded figure.
+function parseFigure(bytes) {
+  const text = bytes[0] === 0xff && bytes[1] === 0xfe
+    ? bytes.toString('utf16le',2) : bytes.toString('utf8').replace(/^\uFEFF/,'');
+  return JSON.parse(text);
+}
+
+function requirePet(valid, field) {
+  if (!valid) throw Error('桌宠清单字段不兼容：' + field);
+}
+
+const matches = (id, re) => typeof id === 'string' && re.test(id);
+const petId = id => matches(id,/^[a-z0-9][a-z0-9-]{0,31}$/);
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const localized = value => object(value) && Object.entries(value).some(([k,s]) =>
+  k !== '__proto__' && typeof s === 'string' && s.trim());
+const list = values => Array.isArray(values) ? values : [];
+
+function petPath(value, field) {
+  requirePet(typeof value === 'string' && value && !/^[\\/]/.test(value),field);
+  return safePath(value.split(/[\\/]/).filter(p=>p && p!=='.').join('/'));
+}
+
+function validateAppearance(figure) {
+  const axes = list(figure.axes).map(axis => {
+    requirePet(petId(axis?.id) && localized(axis.name) && list(axis.options).length,'axes');
+    const options = new Set();
+    for (const o of axis.options) {
+      requirePet(matches(o?.id,/^[a-z0-9]{1,24}$/) && localized(o.name),'axes.options');
+      if (o.thumb !== undefined) petPath(o.thumb,'axes.options.thumb');
+      options.add(o.id);
+    }
+    return {id:axis.id,options};
+  });
+  for (const preset of list(figure.presets)) {
+    requirePet(petId(preset?.id) && preset.pick && typeof preset.pick === 'object','presets');
+    requirePet(axes.every(a=>a.options.has(preset.pick[a.id])),'presets.pick');
+  }
+  requirePet(figure.parts === undefined || Array.isArray(figure.parts),'parts');
+  const parts = new Set();
+  for (const part of list(figure.parts)) {
+    requirePet(matches(part?.id,/^[a-z][a-zA-Z0-9_-]{0,31}$/) &&
+      localized(part.name) && !parts.has(part.id),'parts');
+    parts.add(part.id);
+  }
+}
+
+function validateVocabulary(words) {
+  requirePet(Array.isArray(words),'vocab');
+  const taken = new Set();
+  function add(name) {
+    requirePet(typeof name === 'string' && name.length && name.length <= 32 &&
+      !/[,，、\s【】<>＜＞]/.test(name) && !taken.has(name),'vocab.names');
+    taken.add(name);
+  }
+  for (const word of words) {
+    requirePet(petId(word?.id),'vocab.id');
+    if (!['motion','expression'].includes(word.kind)) continue;
+    requirePet(localized(word.about) && Number.isFinite(word.seconds) && word.seconds > 0,'vocab.about/seconds');
+    add(word.id);
+    for (const aliases of Object.values(word.names ?? {})) {
+      requirePet(Array.isArray(aliases),'vocab.names');
+      for (const alias of aliases) add(alias);
+    }
+  }
+}
+
+function validateBehavior(figure) {
+  requirePet(figure.sounds === undefined || object(figure.sounds),'sounds');
+  for (const [name,sound] of Object.entries(figure.sounds ?? {})) {
+    requirePet(matches(name,/^[a-z][a-zA-Z0-9-]{0,31}$/),'sounds');
+    petPath(sound?.file,'sounds.file');
+    const v = sound.volume;
+    requirePet(v === undefined || (Number.isFinite(v) && v >= 0 && v <= 1),'sounds.volume');
+  }
+  requirePet(figure.needs === undefined || Array.isArray(figure.needs),'needs');
+  requirePet(figure.moves === undefined || (Array.isArray(figure.moves) && figure.moves.length <= 8),'moves');
+  const targets = new Set(['left','center','right','cursor']);
+  for (const move of list(figure.moves)) {
+    requirePet(petId(move?.id) && !targets.has(move.id) && !Number.isFinite(Number(move.id)) &&
+      localized(move.name) && localized(move.about),'moves');
+    targets.add(move.id);
+    const params = move.params ?? [];
+    requirePet(Array.isArray(params) && params.length <= 2,'moves.params');
+    const taken = new Set();
+    for (const p of params) {
+      requirePet(matches(p?.id,/^[a-z][a-zA-Z0-9]{0,23}$/) && !taken.has(p.id) && localized(p.about) &&
+        Number.isFinite(p.min) && Number.isFinite(p.max) && p.min < p.max,'moves.params');
+      taken.add(p.id);
+    }
+  }
+}
+
 async function checkPet(src) {
-  const figure = JSON.parse(await childFile(src, ['figure.json'], 2 * MiB));
-  if (figure.manifest !== 2 || figure.api !== 2 || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(figure.id) ||
-      ['coo','whale','kitten','little-gemini'].includes(figure.id) || !figure.export || typeof figure.export !== 'string' ||
-      !Array.isArray(figure.vocab)) {
-    throw Error('桌宠形象清单的版本、ID 或入口不兼容');
-  }
-  for (const key of ['name','about']) {
-    if (!figure[key] || typeof figure[key] !== 'object' || Array.isArray(figure[key]) ||
-        !Object.values(figure[key]).some(v => typeof v === 'string' && v.trim())) throw Error('桌宠清单缺少 ' + key);
-  }
-  for (const item of [figure.entry, ...[figure.thumb,figure.model].filter(x => x !== undefined)]) {
-    if (!(await lstat(join(src,...safePath(item)))).isFile()) throw Error('缺少清单引用的文件');
-  }
-  return slug(figure.id);
+  const f = parseFigure(await childFile(src,['figure.json'],2*MiB));
+  requirePet(f?.manifest === 2 && f.api === 2,'manifest/api');
+  requirePet(petId(f.id) && !['coo','whale','kitten'].includes(f.id),'id');
+  requirePet(localized(f.name) && localized(f.about),'name/about');
+  requirePet(typeof f.export === 'string' && f.export.length,'export');
+  const entry = petPath(f.entry,'entry');
+  for (const field of ['model','thumb']) if (f[field] !== undefined) petPath(f[field],field);
+  validateAppearance(f);
+  validateVocabulary(f.vocab);
+  validateBehavior(f);
+  // A standalone action asset may share an ID with a complete figure.
+  // Only install a standalone figure with its entry present, never merge files.
+  const main = await lstat(join(src,...entry)).catch(() => null);
+  if (!main?.isFile() || !main.size) throw Error('缺少桌宠入口文件，素材请手动下载');
+  return slug(f.id);
 }
 
 export async function install(archive, packId, config, signal, checkCurrent) {
@@ -222,12 +399,13 @@ export async function install(archive, packId, config, signal, checkCurrent) {
         if (!child.isDirectory() || child.name.startsWith('.')) continue;
         const manifest = await childFile(root,[child.name,'figure.json'],2*MiB).catch(() => null);
         let current;
-        if (manifest) { try { current = JSON.parse(manifest); } catch { continue; } }
+        if (manifest) { try { current = parseFigure(manifest); } catch { continue; } }
         if (current?.id === id) throw Error('库中已有相同形象 ID，保留原目录');
       }
     }
     signal?.throwIfAborted();
     await checkCurrent?.();
+    signal?.throwIfAborted();
     // A racing workshop installation always publishes a nonempty directory. Both POSIX
     // and Windows reject a subsequent directory rename over that committed package.
     await rename(source,destination);

@@ -131,9 +131,11 @@ def queue(user: User, limit: Limit=24, offset: Offset=0):
 
 
 @router.get("/packs/{pid}")
-def detail(pid: str, user: User):
+def detail(pid: str, user: User, accessOnly: bool = False):
     with db.connect() as c:
         row = visible(c,pid,user)
+        if accessOnly:
+            return {"id":pid,"status":row["status"]}
         result = pack(c,row,user)
         if db.can_review(db.current_role(c,user["id"]),user["id"],row):
             result["reviewItems"] = media.review_items(c,pid)

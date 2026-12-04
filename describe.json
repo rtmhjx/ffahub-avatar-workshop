@@ -26,7 +26,7 @@
     },
     {
       "name":"workshop_submit",
-      "description":"从指定投稿根目录的一个子目录打包本机待确认草稿。需含 metadata.json、可选的 previews/（最多 9 张图，未提供时使用包内 logo.png），并包含 archive.zip 或待打包的 payload/。此工具不会上传或代签。请使用者到工坊面板的「我要投稿」核对作品，亲自确认投稿协议和再分发权后送审。",
+      "description":"从指定投稿根目录的一个子目录打包本机待确认草稿。需含 metadata.json、可选的 previews/（最多 9 张图，未提供时取包内封面或占位图），并包含 archive.zip 或待打包的 payload/。此工具不会上传或代签。请使用者到工坊面板的「我要投稿」核对作品，亲自确认投稿协议和再分发权后送审。",
       "parameters":{"type":"object","properties":{"folder":{"type":"string","description":"投稿目录下一层的名称，使用字母、数字、下划线、连字符"}},"required":["folder"],"additionalProperties":false},
       "tags":["write"],"summary":"准备本机投稿草稿，等待使用者确认并送审"
     }
