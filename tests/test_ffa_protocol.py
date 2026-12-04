@@ -252,8 +252,8 @@ class HubProtocolTest(unittest.TestCase):
             self.assertEqual(workshop.get(protected).status_code,200)
             self.assertEqual(workshop.get(protected,headers=bot_headers).status_code,403)
             self.assertEqual(workshop.put(role_route, json={"role":"admin"}, headers={"Origin":"https://elsewhere.example"}).status_code, 403)
-            for role, queue_status in [("admin",200), ("member",403)]:
-                updated = workshop.put(role_route, json={"role":role}, headers={"Origin":"https://workshop.example"})
+            for role, queue_status in [("admin",200), ("reviewer",200), ("member",403)]:
+                updated = workshop.put(role_route, json={"role":role,"confirmAdmin":role=="admin"}, headers={"Origin":"https://workshop.example"})
                 self.assertEqual(updated.status_code, 200, updated.text)
                 self.assertEqual(workshop.get(admin_queue, headers=bot_headers).status_code, queue_status)
             self.assertEqual(workshop.post(prefix+"logout",headers=origin).status_code,200)

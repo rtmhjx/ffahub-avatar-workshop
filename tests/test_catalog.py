@@ -40,7 +40,7 @@ def test_moderation_and_attribution(client):
     assert client.get("/api/packs/b",headers=member).status_code == 404
     assert client.get("/api/admin/queue",headers=bot).status_code == 403
     path = "/api/admin/users/reviewbot/role"
-    assert client.put(path,json={"role":"admin"},headers=owner).status_code == 200
+    assert client.put(path,json={"role":"admin","confirmAdmin":True},headers=owner).status_code == 200
     assert client.get("/api/admin/queue",headers=bot).json()["total"] == 1
     assert client.post("/api/admin/packs/b/review",json={"decision":"approve"},headers=bot).status_code == 200
     assert client.post("/api/admin/packs/b/review",json={"decision":"reject","reason":"stale"},headers=owner).status_code == 409

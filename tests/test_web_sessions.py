@@ -20,7 +20,7 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
     monkeypatch.setenv("WORKSHOP_DATA_DIR",str(tmp_path))
     monkeypatch.setattr(auth,"principal",lambda request: {
         "id":request.cookies["qa_subject"],"name":request.cookies["qa_subject"],"kind":"human",
-    } if request.cookies.get("qa_subject") in ("account-a","account-b") else None)
+    } if request.cookies.get("qa_subject") in ("account-a","account-b","chief") else None)
     db.initialize()
     with db.connect() as c:
         for uid in ("account-a","account-b"):
@@ -111,6 +111,7 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
                     page.wait_for_load_state("networkidle")
                 expect(page.locator(".comment-body",has_text="第105条反馈")).to_have_count(1)
                 expect(page.locator("#comments-list article")).to_have_count(105)
+                check_review_roles(browser,base)
                 browser.close()
         finally:
             srv.should_exit=True
@@ -177,3 +178,88 @@ def check_live_agreement(browser,base):
         expect(accepted).not_to_be_checked()
         expect(accepted).to_be_disabled()
         expect(button).to_be_disabled()
+
+
+def check_review_roles(browser,base):
+    """Role grants use the real APIs. The reviewer has a separate cookie jar."""
+    from playwright.sync_api import expect
+    root=base+"/avatar-workshop/"
+    with db.connect() as c:
+        c.execute("INSERT INTO users VALUES('chief','chief','human','admin')")
+        pid=c.execute("SELECT id FROM packs WHERE title='Agreement demo'").fetchone()[0]
+    with browser.new_context() as admin, browser.new_context() as reviewer:
+        admin.add_cookies([{"name":"qa_subject","value":"chief","url":base}])
+        reviewer.add_cookies([{"name":"qa_subject","value":"account-b","url":base}])
+        a=admin.new_page()
+        b=reviewer.new_page()
+        for page in (a,b):
+            page.set_default_timeout(5000)
+        a.goto(root+"#/admin")
+        expect(a.locator("#account-area")).to_contain_text("超级管理员")
+        a.locator('[data-admin-tab="users"]').click()
+        buttons=a.locator('[data-role="account-b"]')
+        expect(buttons.first).to_have_attribute("data-next-role","reviewer")
+        def target(role):
+            return a.locator(f'[data-role="account-b"][data-next-role="{role}"]')
+        def grant(role):
+            a.once("dialog",lambda d:d.accept())
+            with a.expect_response(lambda r:r.url.endswith("/account-b/role")) as sent:
+                target(role).click()
+            assert sent.value.ok
+            assert sent.value.request.post_data_json=={"role":role}
+            expect(buttons.first).to_have_attribute("data-current",role)
+        grant("reviewer")
+        b.goto(root+"#/admin")
+        expect(b.locator("#account-area")).to_contain_text("审核员")
+        expect(b.locator("[data-admin-tab]")).to_have_count(1)
+        expect(b.locator("#admin-content")).to_contain_text("Agreement demo")
+        expect(b.locator("#admin-content")).not_to_contain_text("PRIVATE-account-b")
+        b.goto(root+"#/admin-review/account-b")
+        expect(b.locator("main")).to_contain_text("不能审核自己的投稿")
+        expect(b.locator("#approve-review,#reject-review")).to_have_count(0)
+        b.goto(root+"#/pack/forum")
+        expect(b.locator("#comment-count")).to_contain_text("105")
+        expect(b.locator("[data-delete-comment]")).to_have_count(0)
+        b.goto(root+"#/admin-review/"+pid)
+        with b.expect_download() as download:
+            b.get_by_role("link",name="下载 ZIP 核对").click()
+        assert download.value.path().read_bytes()[:4]==b"PK\x03\x04"
+
+        # A demoted reviewer must lose the already open private review page.
+        grant("member")
+        b.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(b.locator("main")).to_contain_text("权限不足")
+        expect(b.locator("#approve-review,#reject-review")).to_have_count(0)
+        expect(b.locator(".admin-link")).not_to_be_visible()
+        grant("reviewer")
+        b.goto(root+"?again#/admin")
+        b.locator(f'a[href="#/admin-review/{pid}"]').click()
+        b.once("dialog",lambda d:d.accept())
+        b.locator("#approve-review").click()
+        expect(b.locator("#admin-content")).to_contain_text("PRIVATE-account-a")
+        b.locator('a[href="#/admin-review/account-a"]').click()
+        b.once("dialog",lambda d:d.accept("缺少资料"))
+        b.locator("#reject-review").click()
+        expect(b.locator("#admin-content")).to_contain_text("审核队列为空")
+        with db.connect() as c:
+            assert c.execute("SELECT status FROM packs WHERE id=?",(pid,)).fetchone()[0]=="approved"
+            assert c.execute("SELECT status FROM packs WHERE id='account-a'").fetchone()[0]=="rejected"
+
+        # Cancelling the independent second prompt must send no privilege grant.
+        prompts=[]
+        def dismiss_second(d):
+            prompts.append(d.message)
+            d.accept() if len(prompts)==1 else d.dismiss()
+        a.on("dialog",dismiss_second)
+        target("admin").click()
+        a.remove_listener("dialog",dismiss_second)
+        assert len(prompts)==2 and all("超级管理员" in s and "account-b" in s for s in prompts)
+        assert reviewer.request.get(root+"api/me").json()["user"]["role"]=="reviewer"
+        a.on("dialog",lambda d:d.accept())
+        with a.expect_response(lambda r:r.url.endswith("/account-b/role")) as sent:
+            target("admin").click()
+        assert sent.value.ok
+        assert sent.value.request.post_data_json=={"role":"admin","confirmAdmin":True}
+        b.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(b.locator("#account-area")).to_contain_text("超级管理员")
+        expect(b.locator('[data-admin-tab="users"]')).to_be_visible()

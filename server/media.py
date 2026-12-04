@@ -23,7 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 from starlette.responses import StreamingResponse
 
-from . import terms
+from . import db, terms
 from .db import config_dir, connect, current_user
 
 router = APIRouter()
@@ -407,10 +407,10 @@ def _media_read(request, pack_id, index):
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("""SELECT m.*,p.status,p.author_id FROM media m JOIN packs p
             ON p.id=m.pack_id WHERE p.id=?""", (pack_id,)).fetchone()
-        if (not row or not row["stored_bytes"] or row["status"] == "deleted"
-                or (row["status"] != "approved" and row["author_id"] != actor["id"] and not
-                    conn.execute("SELECT 1 FROM users WHERE id=? AND role='admin'", (actor["id"],)).fetchone())):
+        role = db.current_role(conn, actor["id"])
+        if not row or not row["stored_bytes"] or not db.can_read_pack(role, actor["id"], row):
             raise HTTPException(404, "文件不存在")
+        staff_transfer = row["status"] != "approved" and row["author_id"] != actor["id"]
         is_archive = index is None
         if is_archive:
             size, filename = row["archive_bytes"], "archive.zip"
@@ -446,7 +446,7 @@ def _media_read(request, pack_id, index):
     elif row["status"] == "approved":
         headers["Cache-Control"] = "private, max-age=1800"
     return _download_response(path, headers, stream_id, is_archive and row["status"] == "approved",
-                              "application/zip" if is_archive else "image/webp")
+                              "application/zip" if is_archive else "image/webp", staff_transfer)
 
 
 def _schedule_chunk(stream_id, size):
@@ -475,7 +475,16 @@ def _close_stream(stream_id, record):
         conn.execute("DELETE FROM media_streams WHERE id=?", (stream_id,))
 
 
-def _download_response(path, headers, stream_id, count_download, media_type):
+def _check_staff_transfer(stream_id):
+    # Check after the bandwidth wait, so revoked staff cannot keep streaming a private file.
+    with connect() as conn:
+        row = conn.execute("""SELECT p.status,p.author_id,s.user_id FROM media_streams s
+            JOIN packs p ON p.id=s.pack_id WHERE s.id=?""", (stream_id,)).fetchone()
+        if not row or not db.can_read_pack(db.current_role(conn, row["user_id"]), row["user_id"], row):
+            raise RuntimeError("Private review transfer no longer authorized")
+
+
+def _download_response(path, headers, stream_id, count_download, media_type, staff_transfer=False):
     sent = False
     chunk_size = min(CHUNK, limit("EGRESS_KIB_S", 512) * 1024)
 
@@ -486,6 +495,8 @@ def _download_response(path, headers, stream_id, count_download, media_type):
                 delay = await anyio.to_thread.run_sync(_schedule_chunk, stream_id, len(buf))
                 if delay:
                     await anyio.sleep(delay)
+                if staff_transfer:
+                    await anyio.to_thread.run_sync(_check_staff_transfer, stream_id)
                 yield buf
         sent = True
 
