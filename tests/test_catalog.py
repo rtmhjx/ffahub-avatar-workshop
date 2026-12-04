@@ -34,7 +34,8 @@ def as_user(subject):
     return {"x-test-subject":subject}
 
 
-def test_moderation_and_attribution(client):
+def test_moderation_and_attribution(client, monkeypatch):
+    monkeypatch.setattr("server.media.review_items", lambda c,pid: [{"id":"archive"}])
     member, owner, bot = map(as_user,("visitor","owner","reviewbot"))
     assert client.get("/api/packs").status_code == 401
     assert client.get("/api/packs/b",headers=member).status_code == 404
@@ -42,7 +43,8 @@ def test_moderation_and_attribution(client):
     path = "/api/admin/users/reviewbot/role"
     assert client.put(path,json={"role":"admin","confirmAdmin":True},headers=owner).status_code == 200
     assert client.get("/api/admin/queue",headers=bot).json()["total"] == 1
-    assert client.post("/api/admin/packs/b/review",json={"decision":"approve"},headers=bot).status_code == 200
+    assert client.post("/api/admin/packs/b/review",json={"decision":"approve"},headers=bot).status_code == 422
+    assert client.post("/api/admin/packs/b/review",json={"decision":"approve","reviewed":["archive"]},headers=bot).status_code == 200
     assert client.post("/api/admin/packs/b/review",json={"decision":"reject","reason":"stale"},headers=owner).status_code == 409
     result = client.get("/api/packs",params=dict(q="森 蓝",tag="森林",author="maker",world="desktop-pet"),headers=member).json()
     assert result["total"] == 1 and result["items"][0]["author"]["name"] == "作者"

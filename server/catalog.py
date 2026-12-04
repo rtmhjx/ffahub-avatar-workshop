@@ -124,13 +124,20 @@ def queue(user: User, limit: Limit=24, offset: Offset=0):
 
 
 @router.get("/packs/{pid}")
-def detail(pid: str, user: User):
+def detail(pid: str, user: User, accessOnly: bool = False):
     with db.connect() as c:
-        return pack(c,visible(c,pid,user),user)
+        row = visible(c,pid,user)
+        if accessOnly:
+            return {"id":pid,"status":row["status"]}
+        result = pack(c,row,user)
+        if db.can_review(db.current_role(c,user["id"]),user["id"],row):
+            result["reviewItems"] = media.review_items(c,pid)
+        return result
 
 
 class Review(BaseModel):
     decision: Literal["approve","reject"]
+    reviewed: list[str] = Field(default_factory=list, max_length=4110)
     reason: str = Field("",max_length=2000)
 
 
@@ -148,6 +155,10 @@ def review(pid: str, payload: Review, user: User):
             raise HTTPException(409, "投稿不存在或已经处理")
         if not db.can_review(role,user["id"],row):
             raise HTTPException(403, "审核员不能审核自己的投稿")
+        if status == "approved":
+            required = {item["id"] for item in media.review_items(c,pid)}
+            if set(payload.reviewed) != required:
+                raise HTTPException(422, "请逐项检查预览图、归档内容与授权后再公开")
         if not c.execute("UPDATE packs SET status=?,reason=?,reviewed_at=unixepoch() WHERE id=? AND status='pending'",
                          (status,reason,pid)).rowcount:
             raise HTTPException(409,"投稿不存在或已经处理")

@@ -8,6 +8,7 @@ import shutil
 import stat
 import struct
 import time
+import tempfile
 import unicodedata
 import uuid
 import zipfile
@@ -24,23 +25,27 @@ from starlette.formparsers import MultiPartException
 from starlette.responses import StreamingResponse
 
 from . import db, terms
+from .pack_files import covers, inspect_entry
 from .db import config_dir, connect, current_user
 
 router = APIRouter()
 MIB = 1024 * 1024
 CHUNK = 64 * 1024
+WRAP_OVERHEAD = 2048  # up to two UTF-8 file names and ZIP64 headers
 PREVIEW_LIMIT = 5 * MIB
 
 
 def limit(name, default):
     value = int(os.getenv("WORKSHOP_" + name, default))
+    if name == "EGRESS_KIB_S" and value == 0:
+        return 0
     if value < 1:
         raise RuntimeError(f"WORKSHOP_{name} must be positive")
     return value
 
 
 def archive_limit():
-    return limit("ARCHIVE_MIB", 128) * MIB
+    return min(limit("ARCHIVE_MIB", 2048), 2048) * MIB
 
 
 def storage():
@@ -91,6 +96,22 @@ def describe(conn, pack_id):
                 previewCount=len(json.loads(row["preview_sizes"])))
 
 
+def review_items(conn, pack_id):
+    info = describe(conn, pack_id)
+    if not info:
+        raise HTTPException(409, "待审归档缺失")
+    items = [{"id": "archive", "label": "静态核验整包、内嵌资源和再分发条款，切勿运行包内代码"}]
+    for i in range(info["previewCount"]):
+        items.append({"id": f"preview-{i}", "label": f"预览图 {i + 1}"})
+    # Packages are immutable after submission. Archive indices identify exact entries
+    # without trusting uploader-supplied filenames as form fields or local paths.
+    with zipfile.ZipFile(_folder(pack_id) / "archive.zip") as archive:
+        for i, entry in enumerate(archive.infolist()):
+            if not entry.is_dir():
+                items.append({"id": f"file-{i}", "label": entry.filename})
+    return items
+
+
 def _folder(pack_id):
     # Directory names originate here, never from form data, a URL or an author's filename.
     if not re.fullmatch(r"[0-9a-f]{32}", pack_id):
@@ -136,7 +157,7 @@ def _reserve_upload(user_id, pack_id, key_hash=None):
     storage().mkdir(parents=True, exist_ok=True)
     reclaim()
     now = int(time.time())
-    max_stored = archive_limit() + 9 * PREVIEW_LIMIT
+    max_stored = archive_limit() + WRAP_OVERHEAD + 9 * PREVIEW_LIMIT
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         if key_hash:
@@ -148,18 +169,25 @@ def _reserve_upload(user_id, pack_id, key_hash=None):
                 raise HTTPException(409, "相同投稿正在处理中，请稍后用原键重试", headers={"Retry-After":"2"})
         count, mine = conn.execute("SELECT count(*),count(CASE WHEN user_id=? THEN 1 END) FROM media_uploads",
                                    (user_id,)).fetchone()
-        if mine or count >= limit("UPLOAD_SLOTS", 2):
+        if mine or count >= limit("UPLOAD_SLOTS", 1):
             raise _busy("已有上传正在进行，请稍后重试")
         recent = conn.execute("SELECT count(*) FROM packs WHERE author_id=? AND created_at>=?",
                               (user_id, now - 86400)).fetchone()[0]
         if recent >= limit("UPLOADS_PER_DAY", 10):
             raise _busy("已达到过去 24 小时的投稿限额", 3600)
         stored = conn.execute("SELECT coalesce(sum(stored_bytes),0) FROM media").fetchone()[0]
-        if stored + (count + 1) * max_stored > limit("STORAGE_MIB", 4096) * MIB:
+        if stored + (count + 1) * max_stored > limit("STORAGE_MIB", 16384) * MIB:
             raise HTTPException(507, "工坊媒体空间不足")
-        if shutil.disk_usage(storage()).free < (count + 1) * 2 * max_stored + limit("DISK_RESERVE_MIB", 128) * MIB:
-            raise HTTPException(507, "磁盘空间不足")
-        conn.execute("INSERT INTO media_uploads VALUES(?,?,?)", (pack_id, user_id, now + 3600))
+        # Starlette spools large multipart files to TMPDIR before creating the final ZIP.
+        # Reserve both copies on a shared volume, or each independently on split volumes.
+        tmp = Path(tempfile.gettempdir())
+        copies = (count+1) * (max_stored+MIB)
+        reserve = limit("DISK_RESERVE_MIB",512)*MIB
+        shared = tmp.stat().st_dev == storage().stat().st_dev
+        if (shutil.disk_usage(storage()).free < copies*(2 if shared else 1)+reserve
+            or not shared and shutil.disk_usage(tmp).free < copies+reserve):
+            raise HTTPException(507, "文件暂存或工坊磁盘空间不足")
+        conn.execute("INSERT INTO media_uploads VALUES(?,?,?)", (pack_id, user_id, now + limit("UPLOAD_TIMEOUT_S",21600) + 900))
         if key_hash:
             conn.execute("INSERT INTO media_pending_keys VALUES(?,?,?)", (user_id,key_hash,pack_id))
 
@@ -243,27 +271,46 @@ def _zip_names(infos):
 def _check_zip(path):
     try:
         with path.open("rb") as fp:
+            if fp.read(4) != b"PK\x03\x04":
+                raise _bad("需要标准 ZIP 文件，不能包含自解压程序")
             # Bound Python's central-directory parser before constructing ZipInfo objects.
             fp.seek(max(0, path.stat().st_size - 65557))
             tail = fp.read()
             at = tail.rfind(b"PK\x05\x06")
             if at == -1 or len(tail) - at < 22:
                 raise _bad("需要完整的 ZIP 归档")
-            _, disk, cd_disk, count, total, cd_size, _, comment = struct.unpack_from("<4s4H2LH", tail, at)
+            _, disk, cd_disk, count, total, cd_size, cd_offset, comment = struct.unpack_from("<4s4H2LH", tail, at)
+            end = path.stat().st_size - len(tail) + at
+            # Python writes ZIP64 for a 2 GiB member. Inspect the real directory and
+            # locator before zipfile allocates anything. Reject spans and variable records.
+            if end >= 20:
+                fp.seek(end-20)
+                locator, first_disk, loc, disks = struct.unpack("<4sLQL",fp.read(20))
+                if locator == b"PK\x06\x07":
+                    if first_disk or disks!=1 or disk or cd_disk or loc+56!=end-20:
+                        raise _bad("ZIP64 定位记录无效")
+                    fp.seek(loc)
+                    sig,n,_,_,disk,cd_disk,count,total,cd_size,cd_offset = struct.unpack("<4sQ2H2L4Q",fp.read(56))
+                    if sig!=b"PK\x06\x06" or n!=44:
+                        raise _bad("ZIP64 目录无效")
+                    end=loc
             if (disk or cd_disk or count != total or not 1 <= total <= 4096 or cd_size > 2*MIB
-                    or len(tail)-at != 22+comment or (at >= 20 and tail[at-20:at-16] == b"PK\x06\x07")):
+                    or cd_offset+cd_size!=end or len(tail)-at != 22+comment):
                 raise _bad("ZIP 目录过大或无效")
             with zipfile.ZipFile(fp) as z:
                 entries = z.infolist()
                 if len(entries) != total or not any(not e.is_dir() and e.file_size for e in entries):
                     raise _bad("ZIP 没有有效文件")
                 _zip_names(entries)
-                if sum(e.file_size for e in entries) > limit("UNPACKED_MIB", 384)*MIB:
+                if sum(e.file_size for e in entries) > min(limit("UNPACKED_MIB",4096),4096)*MIB:
                     raise _bad("ZIP 解压后超过容量上限")
                 for entry in entries:
                     if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or entry.flag_bits & 1:
                         raise _bad("ZIP 仅支持无密码的 stored/deflated 文件")
                     with z.open(entry) as member:
+                        first = member.read(CHUNK)
+                        if not entry.is_dir():
+                            inspect_entry(entry.filename, first)
                         while member.read(CHUNK):
                             pass
     except (zipfile.BadZipFile, OSError, EOFError, zlib.error, ValueError, RuntimeError, struct.error):
@@ -271,19 +318,49 @@ def _check_zip(path):
 
 
 def _save_archive(upload, folder):
-    name = (upload.filename or "").replace("\\", "/").split("/")[-1]
-    if not name.casefold().endswith(".zip") or len(name) > 180 or re.search(r"[\x00-\x1f\x7f]", name):
-        raise _bad("归档文件需要 .zip 文件名")
+    name = upload.filename or ""
+    if not name or len(name)>180 or "/" in name or "\\" in name or "\x7f" in name:
+        raise _bad("请使用安全的文件名，不要包含路径")
+    member = zipfile.ZipInfo(name)
+    _zip_names([member])
+    path = folder / "archive.zip"
     size = 0
     digest = hashlib.sha256()
-    path = folder / "archive.zip"
-    with path.open("xb") as out:
-        while chunk := upload.file.read(CHUNK):
-            size += len(chunk)
-            if size > archive_limit():
-                raise HTTPException(413, "ZIP 超过大小限制")
-            out.write(chunk)
-            digest.update(chunk)
+    cap = archive_limit()
+    if upload.size is not None and upload.size > cap:
+        raise HTTPException(413, "文件超过 2 GiB 或站点配置上限")
+    if name.lower().endswith(".zip"):
+        with path.open("xb") as out:
+            while chunk := upload.file.read(CHUNK):
+                size += len(chunk)
+                if size > cap:
+                    raise HTTPException(413, "ZIP 超过大小限制")
+                out.write(chunk)
+                digest.update(chunk)
+    else:
+        # Wrap a single file without executing or transforming its bytes. Bound both
+        # the input and the distributed ZIP, and hash the finalized directory too.
+        member.external_attr = (stat.S_IFREG | 0o644) << 16
+        first = upload.file.read(CHUNK)
+        inspect_entry(name,first)
+        if not first:
+            raise _bad("上传文件为空")
+        with zipfile.ZipFile(path,"x",compression=zipfile.ZIP_STORED) as bundle:
+            with bundle.open(member,"w",force_zip64=upload.size is None or upload.size>=zipfile.ZIP64_LIMIT) as dest:
+                chunk = first
+                while chunk:
+                    size += len(chunk)
+                    if size > cap:
+                        raise HTTPException(413,"文件超过大小限制")
+                    dest.write(chunk)
+                    chunk = upload.file.read(CHUNK)
+        size = path.stat().st_size
+        if size > cap+WRAP_OVERHEAD:
+            raise HTTPException(413,"文件归档后超过大小限制")
+        name += ".zip"
+        with path.open("rb") as result:
+            while chunk := result.read(CHUNK):
+                digest.update(chunk)
     _check_zip(path)
     return name, size, digest.hexdigest()
 
@@ -306,14 +383,35 @@ def _save_preview(upload, path):
     return path.stat().st_size
 
 
+def _auto_preview(folder):
+    # Only automatic candidates may fall back. Explicit invalid previews fail validation.
+    path = folder / "preview-0.webp"
+    seen = set()
+    with zipfile.ZipFile(folder / "archive.zip") as archive:
+        for entry in covers(archive):
+            if entry.filename in seen or not 0 < entry.file_size <= PREVIEW_LIMIT:
+                continue
+            seen.add(entry.filename)
+            with archive.open(entry) as stream:
+                try:
+                    return _save_preview(UploadFile(stream, size=entry.file_size), path)
+                except HTTPException as error:
+                    if error.status_code not in (413,422):
+                        raise
+    shutil.copyfile(Path(__file__).with_name("no-preview.webp"), path)
+    return path.stat().st_size
+
+
 def _store_submission(pack_id, request, actor, data, archive, previews):
     cover = data["coverIndex"]
-    if type(cover) is not int or not 0 <= cover < len(previews):
+    if type(cover) is not int or not 0 <= cover < max(1, len(previews)):
         raise _bad("coverIndex 超出预览图范围")
     folder = _folder(pack_id)
     folder.mkdir()
     name, size, digest = _save_archive(archive, folder)
     sizes = [_save_preview(file, folder / f"preview-{i}.webp") for i, file in enumerate(previews)]
+    if not sizes:
+        sizes.append(_auto_preview(folder))
     # The credential or primary bot installation can be revoked while a slow body is arriving.
     try:
         latest = current_user(request)
@@ -374,14 +472,14 @@ async def submit(request: Request):
     committed = False
     try:
         bounded = Request(request.scope, receive=bounded_receive)
-        with anyio.fail_after(900):
+        with anyio.fail_after(limit("UPLOAD_TIMEOUT_S",21600)):
             async with bounded.form(max_files=10, max_fields=1, max_part_size=64*1024) as fields:
                 archive = fields.get("archive")
                 previews = fields.getlist("previews")
-                if (set(fields.keys()) != {"archive", "previews", "metadata"} or
+                if (set(fields.keys()) - {"archive", "previews", "metadata"} or len(fields.getlist("metadata")) != 1 or
                         len(fields.getlist("archive")) != 1 or not isinstance(archive, UploadFile) or
-                        not 1 <= len(previews) <= 9 or not all(isinstance(p, UploadFile) for p in previews)):
-                    raise _bad("请提供 metadata、一个 archive 及 1 至 9 张 previews")
+                        len(previews) > 9 or not all(isinstance(p, UploadFile) for p in previews)):
+                    raise _bad("请提供 metadata、一个 archive 及 最多 9 张 previews")
                 await anyio.to_thread.run_sync(_store_submission, pack_id, request, actor, _metadata(fields["metadata"]), archive, previews)
                 committed = True
     except TimeoutError:
@@ -430,8 +528,8 @@ def _media_read(request, pack_id, index):
         usage = conn.execute("SELECT archives, bytes FROM media_budget WHERE day=? AND user_id=?",
                              (day, actor["id"])).fetchone() or (0, 0)
         if (is_archive and usage[0] >= limit("DOWNLOADS_PER_DAY", 8)
-                or usage[1] + size > limit("USER_DAILY_MIB", 384)*MIB
-                or total_bytes + size > limit("SITE_DAILY_MIB", 2048)*MIB):
+                or usage[1] + size > limit("USER_DAILY_MIB", 4096)*MIB
+                or total_bytes + size > limit("SITE_DAILY_MIB", 16384)*MIB):
             raise _busy("今日 UTC 下载配额已用完", (day + 1)*86400 - now)
         conn.execute("""INSERT INTO media_budget(day,user_id,archives,bytes) VALUES(?,?,?,?)
             ON CONFLICT(day,user_id) DO UPDATE SET archives=archives+excluded.archives,bytes=bytes+excluded.bytes""",
@@ -458,6 +556,8 @@ def _schedule_chunk(stream_id, size):
                               (int(now) + 300, stream_id))
         if not cursor.rowcount:
             raise RuntimeError("Media stream expired")
+        if not limit("EGRESS_KIB_S",512):
+            return 0
         next_send = conn.execute("SELECT next_send FROM media_clock WHERE id=1").fetchone()[0]
         start = max(now, next_send)
         conn.execute("UPDATE media_clock SET next_send=? WHERE id=1",
@@ -486,15 +586,19 @@ def _check_staff_transfer(stream_id):
 
 def _download_response(path, headers, stream_id, count_download, media_type, staff_transfer=False):
     sent = False
-    chunk_size = min(CHUNK, limit("EGRESS_KIB_S", 512) * 1024)
+    speed = limit("EGRESS_KIB_S", 512)
+    chunk_size = min(CHUNK, speed*1024) if speed else MIB
 
     async def chunks():
         nonlocal sent
+        renew = 0
         async with await anyio.open_file(path, "rb") as file:
             while buf := await file.read(chunk_size):
-                delay = await anyio.to_thread.run_sync(_schedule_chunk, stream_id, len(buf))
-                if delay:
-                    await anyio.sleep(delay)
+                if speed or time.monotonic() >= renew:
+                    delay = await anyio.to_thread.run_sync(_schedule_chunk, stream_id, len(buf))
+                    if delay:
+                        await anyio.sleep(delay)
+                    renew = time.monotonic()+60
                 if staff_transfer:
                     await anyio.to_thread.run_sync(_check_staff_transfer, stream_id)
                 yield buf

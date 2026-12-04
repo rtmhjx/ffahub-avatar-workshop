@@ -25,8 +25,6 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
     with db.connect() as c:
         for uid in ("account-a","account-b"):
             c.execute("INSERT INTO users VALUES(?,?,'human','member')",(uid,uid))
-            c.execute("""INSERT INTO packs(id,title,description,author_id,source,terms,status,created_at)
-                VALUES(?,?,'',?,'QA','QA','pending',unixepoch())""",(uid,"PRIVATE-"+uid,uid))
         c.execute("""INSERT INTO packs(id,title,description,author_id,source,terms,status,created_at)
             VALUES('forum','评论验收','','account-a','QA','QA','approved',unixepoch())""")
         c.executemany("INSERT INTO comments VALUES(?,'forum','account-a',NULL,'较早的反馈',1,0)",
@@ -49,6 +47,7 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
                 time.sleep(0.03)
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=os.environ["WORKSHOP_TEST_BROWSER"])
+                pending=check_file_submission(browser,base,tmp_path)
                 check_live_agreement(browser,base)
                 ctx=browser.new_context()
                 page=ctx.new_page()
@@ -111,7 +110,7 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
                     page.wait_for_load_state("networkidle")
                 expect(page.locator(".comment-body",has_text="第105条反馈")).to_have_count(1)
                 expect(page.locator("#comments-list article")).to_have_count(105)
-                check_review_roles(browser,base)
+                check_review_roles(browser,base,pending)
                 browser.close()
         finally:
             srv.should_exit=True
@@ -144,7 +143,10 @@ def check_live_agreement(browser,base):
             page.locator(f'#submit-form [name="{key}"]').fill(value)
         page.locator('[name="worlds"]').select_option("figure")
         pack,img=io.BytesIO(),io.BytesIO()
-        with zipfile.ZipFile(pack,"w") as z: z.writestr("figure.json","{}")
+        with zipfile.ZipFile(pack,"w") as z:
+            z.writestr("figure.json","{}")
+            for n in range(20):
+                z.writestr(f"assets/{n}.txt",str(n))
         Image.new("RGB",(3,3)).save(img,"PNG")
         page.locator('[name="archive"]').set_input_files({"name":"demo.zip","mimeType":"application/zip","buffer":pack.getvalue()})
         page.locator("#preview-files").set_input_files({"name":"demo.png","mimeType":"image/png","buffer":img.getvalue()})
@@ -180,7 +182,7 @@ def check_live_agreement(browser,base):
         expect(button).to_be_disabled()
 
 
-def check_review_roles(browser,base):
+def check_review_roles(browser,base,pending):
     """Role grants use the real APIs. The reviewer has a separate cookie jar."""
     from playwright.sync_api import expect
     root=base+"/avatar-workshop/"
@@ -214,7 +216,7 @@ def check_review_roles(browser,base):
         expect(b.locator("[data-admin-tab]")).to_have_count(1)
         expect(b.locator("#admin-content")).to_contain_text("Agreement demo")
         expect(b.locator("#admin-content")).not_to_contain_text("PRIVATE-account-b")
-        b.goto(root+"#/admin-review/account-b")
+        b.goto(root+"#/admin-review/"+pending["account-b"])
         expect(b.locator("main")).to_contain_text("不能审核自己的投稿")
         expect(b.locator("#approve-review,#reject-review")).to_have_count(0)
         b.goto(root+"#/pack/forum")
@@ -234,16 +236,24 @@ def check_review_roles(browser,base):
         grant("reviewer")
         b.goto(root+"?again#/admin")
         b.locator(f'a[href="#/admin-review/{pid}"]').click()
+        approve = b.locator("#approve-review")
+        expect(approve).to_be_disabled()
+        expect(b.locator(".review-checks li")).to_have_count(21)
+        for box in b.locator("[name=reviewed]").all():
+            box.check()
+        expect(approve).to_be_disabled()
+        b.locator("[name=reviewedFiles]").check()
         b.once("dialog",lambda d:d.accept())
-        b.locator("#approve-review").click()
+        approve.click()
         expect(b.locator("#admin-content")).to_contain_text("PRIVATE-account-a")
-        b.locator('a[href="#/admin-review/account-a"]').click()
+        target_id=pending["account-a"]
+        b.locator(f'a[href="#/admin-review/{target_id}"]').click()
         b.once("dialog",lambda d:d.accept("缺少资料"))
         b.locator("#reject-review").click()
         expect(b.locator("#admin-content")).to_contain_text("审核队列为空")
         with db.connect() as c:
             assert c.execute("SELECT status FROM packs WHERE id=?",(pid,)).fetchone()[0]=="approved"
-            assert c.execute("SELECT status FROM packs WHERE id='account-a'").fetchone()[0]=="rejected"
+            assert c.execute("SELECT status FROM packs WHERE id=?",(target_id,)).fetchone()[0]=="rejected"
 
         # Cancelling the independent second prompt must send no privilege grant.
         prompts=[]
@@ -263,3 +273,58 @@ def check_review_roles(browser,base):
         b.evaluate("window.dispatchEvent(new Event('focus'))")
         expect(b.locator("#account-area")).to_contain_text("超级管理员")
         expect(b.locator('[data-admin-tab="users"]')).to_be_visible()
+
+def check_file_submission(browser,base,folder):
+    """Use real private files for the account-switch and reviewer checks."""
+    from io import BytesIO
+    import zipfile
+    from playwright.sync_api import expect
+    root=base+"/avatar-workshop/"
+    loose={"name":"readme.txt","mimeType":"text/plain","buffer":b"asset"}
+    source=folder/"素材"
+    (source/"nested").mkdir(parents=True)
+    (source/"nested"/"sample.txt").write_bytes(b"sample")
+    pending={}
+    for uid in ("account-a","account-b"):
+        with browser.new_context(viewport={"width":360,"height":780}) as ctx:
+            ctx.add_cookies([{"name":"qa_subject","value":uid,"url":base}])
+            page=ctx.new_page()
+            page.set_default_timeout(6000)
+            page.goto(root+"#/submit")
+            form=page.locator("#submit-form")
+            for key,value in (("title","PRIVATE-"+uid),("description","Test"),("source","original"),
+                              ("originalAuthor","Test author"),("terms","Testing only")):
+                form.locator("[name="+key+"]").fill(value)
+            form.locator("[name=worlds]").select_option("assets")
+            form.locator("[data-files]").set_input_files([loose,dict(loose,name="two.txt")])
+            expect(form.locator(".selected-files li")).to_have_count(2)
+            summary=form.locator(".agreement-box summary")
+            agreed=form.locator("[name=termsAccepted]")
+            rights=form.locator("[name=redistributionConfirmed]")
+            summary.click()
+            agreed.check()
+            rights.check()
+            if uid=="account-a":
+                form.locator("[name=archive]").set_input_files(loose)
+                expected="readme.txt"
+            else:
+                form.locator("[data-folder]").set_input_files(source)
+                expected="素材/nested/sample.txt"
+            expect(form.locator(".selected-files li")).to_have_text([expected])
+            expect(agreed).not_to_be_checked()
+            expect(rights).not_to_be_checked()
+            assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
+            summary.click()
+            agreed.check()
+            rights.check()
+            with page.expect_response(lambda r:r.url.endswith("/api/packs") and r.request.method=="POST") as sent:
+                form.locator("[type=submit]").click()
+            assert sent.value.status==201,sent.value.text()
+            pid=sent.value.json()["id"]
+            pending[uid]=pid
+            archive=ctx.request.get(root+"api/packs/"+pid+"/download")
+            assert archive.status==200
+            with zipfile.ZipFile(BytesIO(archive.body())) as z:
+                assert z.namelist()==[expected]
+                assert z.read(expected)==(b"asset" if uid=="account-a" else b"sample")
+    return pending
