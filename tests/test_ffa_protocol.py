@@ -115,7 +115,7 @@ class HubProtocolTest(unittest.TestCase):
             headers = {"Authorization":"Bearer "+artist["token"]}
             response = workshop.post(public_url+"/api/packs", headers=headers,
                                      params={"subject":other["id"],"businessId":"untrusted","bot":"wrong"},
-                                     data={"metadata":json.dumps(dict(title="Draft", description="Fixture", source="Test",
+                                     data={"metadata":json.dumps(dict(title="Draft", description="Fixture", originalAuthor="Fixture artist", redistributionConfirmed=True, source="Test",
                                          terms="Test", worlds=["figure"], tags=["draft"], coverIndex=0))},
                                      files=[("archive",("pack.zip",archive.getvalue(),"application/zip")),
                                             ("previews",("cover.png",image.getvalue(),"image/png"))])
@@ -186,6 +186,7 @@ class HubProtocolTest(unittest.TestCase):
                 self.assertIn(refused.status_code,(401,403))
             hub_action("primary")
             self.assertEqual(identity(fixture["botToken"]).json()["user"]["kind"], "bot")
+            self.assertEqual(identity(fixture["botToken"]).json()["user"]["name"], "Fixture bot")
             admin_queue = public_url + "/api/admin/queue"
             bot_headers = {"Authorization":"Bearer "+fixture["botToken"]}
             self.assertEqual(workshop.get(admin_queue, headers=bot_headers).status_code, 403)

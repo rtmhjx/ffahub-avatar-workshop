@@ -58,7 +58,7 @@ def pack(c, row, user, score=0):
     counts = c.execute("""SELECT (SELECT COUNT(*) FROM downloads WHERE pack_id=?) downloads,
         (SELECT COUNT(*) FROM pack_likes WHERE pack_id=?) likes,
         EXISTS(SELECT 1 FROM pack_likes WHERE pack_id=? AND user_id=?) liked""", (pid,pid,pid,user["id"])).fetchone()
-    return dict(id=pid,title=row["title"],description=row["description"],source=row["source"],terms=row["terms"],
+    return dict(id=pid,title=row["title"],description=row["description"],originalAuthor=row["original_author"],source=row["source"],terms=row["terms"],
         status=row["status"],createdAt=row["created_at"],reason=row["reason"],author=public_author(c,row["author_id"]),
         worlds=[dict(w) for w in c.execute("""SELECT w.id,w.name FROM worlds w JOIN pack_worlds a ON w.id=a.world_id
             WHERE a.pack_id=? ORDER BY w.id""",(pid,))],
@@ -90,7 +90,7 @@ def packs(user: User, q: Annotated[str, Query(max_length=200)]="", world: str=""
           sort: Sort="new", period: Period="all", limit: Limit=24, offset: Offset=0):
     where, args = ["p.status='approved'"], []
     for term in q.strip().split()[:12]:
-        where.append("""(instr(lower(p.title||' '||p.description),lower(?)) OR EXISTS
+        where.append("""(instr(lower(p.title||' '||p.description||' '||coalesce(p.original_author,'')),lower(?)) OR EXISTS
             (SELECT 1 FROM pack_tags t WHERE t.pack_id=p.id AND instr(lower(t.tag),lower(?))) OR EXISTS
             (SELECT 1 FROM users u WHERE u.id=p.author_id AND instr(lower(u.name),lower(?))))""")
         args.extend([term]*3)
@@ -123,11 +123,16 @@ def queue(user: User, limit: Limit=24, offset: Offset=0):
 @router.get("/packs/{pid}")
 def detail(pid: str, user: User):
     with db.connect() as c:
-        return pack(c,visible(c,pid,user),user)
+        row = visible(c,pid,user)
+        result = pack(c,row,user)
+        if row["status"] == "pending" and user["role"] == "admin":
+            result["reviewItems"] = media.review_items(c,pid)
+        return result
 
 
 class Review(BaseModel):
     decision: Literal["approve","reject"]
+    reviewed: list[str] = Field(default_factory=list, max_length=4110)
     reason: str = Field("",max_length=2000)
 
 
@@ -140,6 +145,12 @@ def review(pid: str, payload: Review, user: User):
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         db.require_admin(c,user)
+        if status == "approved":
+            if not c.execute("SELECT 1 FROM packs WHERE id=? AND status='pending'", (pid,)).fetchone():
+                raise HTTPException(409, "投稿不存在或已经处理")
+            required = {item["id"] for item in media.review_items(c,pid)}
+            if set(payload.reviewed) != required:
+                raise HTTPException(422, "请逐项检查预览图、归档内容与授权后再公开")
         if not c.execute("UPDATE packs SET status=?,reason=?,reviewed_at=unixepoch() WHERE id=? AND status='pending'",
                          (status,reason,pid)).rowcount:
             raise HTTPException(409,"投稿不存在或已经处理")
