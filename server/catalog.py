@@ -137,6 +137,9 @@ def detail(pid: str, user: User, accessOnly: bool = False):
         if accessOnly:
             return {"id":pid,"status":row["status"]}
         result = pack(c,row,user)
+        if row["status"] == "approved" and c.execute("SELECT 1 FROM media WHERE pack_id=?",(pid,)).fetchone():
+            scan=attestation.require(c,pid)["scan"]
+            result["installation"]={"level":scan["level"],"figures":scan["figures"]}
         if db.can_review(db.current_role(c,user["id"]),user["id"],row):
             proof=attestation.require(c,pid)
             voters=attestation.votes(c,pid,proof,pending=True)
@@ -259,8 +262,8 @@ def guide(wid: Annotated[str,Path(pattern=r"^[a-z0-9][a-z0-9_.-]{0,99}$")], payl
             owner = prev["ownerId"]
         if not prev or prev["ownerId"] != user["id"] or prev["ownerId"] != owner:
             db.require_admin(c,user)
-        if owner and not c.execute("SELECT 1 FROM users WHERE id=? AND kind='bot'",(owner,)).fetchone():
-            raise HTTPException(422,"负责人需要已登记的 FFAHub Bot")
+        if owner and not c.execute("SELECT 1 FROM users WHERE id=? AND kind='human'",(owner,)).fetchone():
+            raise HTTPException(422,"负责人须先以 FFAHub 人类账号登录工坊")
         c.execute("""INSERT INTO worlds VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
             spec=excluded.spec,workflow=excluded.workflow,owner_id=excluded.owner_id""",
             (wid,payload.name,payload.spec,payload.workflow,owner))
@@ -272,7 +275,7 @@ def guide(wid: Annotated[str,Path(pattern=r"^[a-z0-9][a-z0-9_.-]{0,99}$")], payl
 def users(user: User, q: str="",limit: Limit=24,offset: Offset=0):
     with db.connect() as c:
         db.require_admin(c,user)
-        expr = "FROM workshop_users WHERE kind='bot' AND instr(lower(name||' '||id),lower(?))"
+        expr = "FROM workshop_users WHERE kind='human' AND instr(lower(name||' '||id),lower(?))"
         return {"total":c.execute("SELECT count(*) "+expr,(q,)).fetchone()[0],
                 "items":[dict(r) for r in c.execute("SELECT * "+expr+" ORDER BY role,name,id LIMIT ? OFFSET ?",(q,limit,offset))]}
 
@@ -287,13 +290,13 @@ def set_role(subject: str, payload: Role, user: User):
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         db.require_admin(c,user)
-        target = c.execute("SELECT * FROM workshop_users WHERE id=? AND kind='bot'",(subject,)).fetchone()
+        target = c.execute("SELECT * FROM workshop_users WHERE id=? AND kind='human'",(subject,)).fetchone()
         if not target:
             raise HTTPException(404,"主体尚未在工坊登记")
         if payload.role == "admin" and target["role"] != "admin" and not payload.confirmAdmin:
             raise HTTPException(422,"授予完整管理员权限需要额外明确确认")
         if target["role"] == "admin" and payload.role != "admin" and c.execute(
-            "SELECT count(*) FROM users WHERE kind='bot' AND role='admin'").fetchone()[0] <= 1:
+            "SELECT count(*) FROM users WHERE kind='human' AND role='admin'").fetchone()[0] <= 1:
             raise HTTPException(409,"需保留至少一位管理员")
         base = "admin" if payload.role == "admin" else "member"
         c.execute("UPDATE users SET role=? WHERE id=?",(base,subject))

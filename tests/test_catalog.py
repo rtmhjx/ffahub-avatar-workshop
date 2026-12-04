@@ -11,15 +11,15 @@ from server.catalog import period_start
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKSHOP_DATA_DIR",str(tmp_path))
-    monkeypatch.setenv("WORKSHOP_BOOTSTRAP_BOT_SUBJECT","owner")
+    monkeypatch.setenv("WORKSHOP_BOOTSTRAP_SUBJECT","owner")
     monkeypatch.setenv("WORKSHOP_PUBLIC_URL","https://testserver/avatar-workshop")
     def identity(request):
         uid = request.headers.get("x-test-subject")
         if uid:
-            return dict(id=uid, name="作者" if uid=="maker" else uid, kind="bot")
+            return dict(id=uid, name="作者" if uid=="maker" else uid, kind="human")
     monkeypatch.setattr(auth,"principal",identity)
     with TestClient(app,base_url="https://testserver") as http:
-        for uid in ("visitor","reviewbot","maker","owner"):
+        for uid in ("visitor","staff","maker","owner"):
             assert http.get("/api/me",headers={"x-test-subject":uid}).json()["user"]["id"] == uid
         with db.connect() as c:
             for pid,title,state in (("a","月光猫","approved"),("b","森林","pending")):
@@ -40,20 +40,20 @@ def test_moderation_and_attribution(client, monkeypatch):
         "reviewItems":[{"id":"archive","label":"test"}],"binding":"fixture",
         "required":1,"sha256":"fixture","metadata":{"author_id":"maker"}})
     monkeypatch.setattr("server.attestation.verify_media",lambda pid,proof: {})
-    member, owner, bot = map(as_user,("visitor","owner","reviewbot"))
+    member, owner, staff = map(as_user,("visitor","owner","staff"))
     assert client.get("/api/packs").status_code == 401
     assert client.get("/api/packs/b",headers=member).status_code == 404
-    assert client.get("/api/admin/queue",headers=bot).status_code == 403
-    path = "/api/admin/users/reviewbot/role"
+    assert client.get("/api/admin/queue",headers=staff).status_code == 403
+    path = "/api/admin/users/staff/role"
     assert client.put(path,json={"role":"admin","confirmAdmin":True},headers=owner).status_code == 200
-    assert client.get("/api/admin/queue",headers=bot).json()["total"] == 1
-    assert client.post("/api/admin/packs/b/review",json={"decision":"approve"},headers=bot).status_code == 422
-    assert client.post("/api/admin/packs/b/review",json={"decision":"approve","reviewed":["archive"]},headers=bot).status_code == 200
+    assert client.get("/api/admin/queue",headers=staff).json()["total"] == 1
+    assert client.post("/api/admin/packs/b/review",json={"decision":"approve"},headers=staff).status_code == 422
+    assert client.post("/api/admin/packs/b/review",json={"decision":"approve","reviewed":["archive"]},headers=staff).status_code == 200
     assert client.post("/api/admin/packs/b/review",json={"decision":"reject","reason":"stale"},headers=owner).status_code == 409
     result = client.get("/api/packs",params=dict(q="森 蓝",tag="森林",author="maker",world="desktop-pet"),headers=member).json()
     assert result["total"] == 1 and result["items"][0]["author"]["name"] == "作者"
     assert client.put(path,json={"role":"member"},headers=owner).status_code == 200
-    assert client.delete("/api/admin/packs/b",headers=bot).status_code == 403
+    assert client.delete("/api/admin/packs/b",headers=staff).status_code == 403
     assert client.delete("/api/admin/packs/b",headers=owner).status_code == 200
     assert client.get("/api/packs/b",headers=member).status_code == 404
     assert {r["tag"] for r in client.get("/api/tags",headers=member).json()["items"]} == {"月光猫"}

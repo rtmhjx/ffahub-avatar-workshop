@@ -34,7 +34,7 @@ def shop(tmp_path, monkeypatch):
         who = request.headers.get("X-Test-Principal")
         if not who:
             raise HTTPException(401)
-        return {"id": who, "kind": "bot", "role": "admin" if who == "review" else "member"}
+        return {"id": who, "kind": "human", "role": "admin" if who == "review" else "member"}
 
     monkeypatch.setenv("WORKSHOP_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(media, "current_user", principal)
@@ -43,7 +43,7 @@ def shop(tmp_path, monkeypatch):
     db.initialize()
     with db.connect() as conn:
         conn.executemany("INSERT INTO users VALUES(?,?,?,?)",
-                         [("review","R","bot","admin"),("artist","A","bot","member"),("reader","B","bot","member")])
+                         [("review","R","human","admin"),("artist","A","human","member"),("reader","B","human","member")])
     app = FastAPI()
     app.include_router(media.router)
     with TestClient(app) as client:
@@ -483,7 +483,7 @@ def publish_fixture(c):
     # Media-only fixtures seed matching publication votes. Real approval is
     # exercised through the HTTP API in test_reviewer.
     from server import attestation
-    c.execute("INSERT OR IGNORE INTO users VALUES('second','second','bot','admin')")
+    c.execute("INSERT OR IGNORE INTO users VALUES('second','second','human','admin')")
     for pid, in c.execute("SELECT id FROM packs WHERE status='pending'").fetchall():
         proof=attestation.require(c,pid)
         for subject in ["review","second"][:proof["required"]]:

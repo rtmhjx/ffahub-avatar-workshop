@@ -364,7 +364,7 @@ function validateBehavior(figure) {
   }
 }
 
-async function checkPet(src) {
+async function checkPet(src, approved) {
   const f = parseFigure(await childFile(src,['figure.json'],2*MiB));
   requirePet(f?.manifest === 2 && f.api === 2,'manifest/api');
   requirePet(petId(f.id) && !['coo','whale','kitten'].includes(f.id),'id');
@@ -375,6 +375,9 @@ async function checkPet(src) {
   validateAppearance(f);
   validateVocabulary(f.vocab);
   validateBehavior(f);
+  if (approved && (approved.figureId!==f.id || approved.entry!==f.entry ||
+      JSON.stringify(approved.needs)!==JSON.stringify(f.needs??[])))
+    throw Error('本机清单与已确认的形象、脚本入口或权限不一致');
   // A standalone action asset may share an ID with a complete figure.
   // Only install a standalone figure with its entry present, never merge files.
   const main = await lstat(join(src,...entry)).catch(() => null);
@@ -382,7 +385,7 @@ async function checkPet(src) {
   return slug(f.id);
 }
 
-export async function install(archive, packId, config, signal, checkCurrent) {
+export async function install(archive, packId, config, signal, checkCurrent, approved) {
   await mkdir(config.root, {recursive:true});
   const root = await realpath(config.root);
   const stage = await mkdtemp(join(root, '.avatar-workshop-'));
@@ -390,7 +393,7 @@ export async function install(archive, packId, config, signal, checkCurrent) {
     const payload = join(stage,'payload');
     await mkdir(payload);
     const source = await extract(archive, payload, config.marker, signal);
-    const id = config.pet ? await checkPet(source) : slug(packId);
+    const id = config.pet ? await checkPet(source,approved) : slug(packId);
     const destination = join(root, id);
     const exists = await lstat(destination).then(() => true, error => { if(error.code === 'ENOENT') return false; throw error; });
     if (exists) throw Error('已有同名作品，保留原目录');

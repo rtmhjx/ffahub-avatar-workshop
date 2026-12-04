@@ -368,8 +368,6 @@ const marketView = {
           user: null,
           scope: null,
           authError: null,
-          pairCode: null,
-          pairUrl: null,
           worlds: [],
           tags: [],
           filters: { sort: "new", period: "all" },
@@ -443,7 +441,7 @@ const marketView = {
             (canReview() && p.author?.id && p.author.id !== s.user.id));
         const deskTitle = () => (isAdmin() ? "超级管理员工作台" : "审核工作台");
         const market = async (action, input = {}) => {
-          if (!s.scope) throw Error("没有可用的 Bot 配对身份");
+          if (!s.user || !s.scope) throw Error("请先连接个人账号");
           try {
             return await invoke("marketAction", [s.scope, action, input]);
           } catch (error) {
@@ -502,7 +500,7 @@ const marketView = {
           `<div class="pager"><button class="btn alt sm" data-act="${a}" data-page-no="${p - 1}" ${p <= 0 ? "disabled" : ""}>上一页</button><span>${p + 1} / ${Math.max(1, Math.ceil(total / PAGE))} · ${total} 项</span><button class="btn alt sm" data-act="${a}" data-page-no="${p + 1}" ${p + 1 >= Math.ceil(total / PAGE) ? "disabled" : ""}>下一页</button></div>`;
         const shell = () => {
           if (!host.querySelector(".content"))
-            host.innerHTML = `<header class="top"><nav class="nav" aria-label="形象包工坊">${[["explore", "发现作品"], ["worlds", "制作教程"], ["submit", "我要投稿"], ["mine", "我的投稿"], ...(canReview() ? [["admin", deskTitle()]] : [])].map(([p, t]) => `<button data-page="${p}" aria-current="${s.page === p}">${t}</button>`).join("")}</nav><div class="identity">${s.user ? `<span title="${esc(s.user.id)}">Bot · ${esc(s.user.name)}</span><button class="link" data-act="bot-unbind">断开本机连接</button>` : "未配对 Bot"}</div></header><main class="main"><div class="notices"></div><div class="content"></div></main><footer class="footer"><span>公益形象包工坊 · 免费分享</span><button class="link" data-page="terms">使用条款</button></footer>`;
+            host.innerHTML = `<header class="top"><nav class="nav" aria-label="形象包工坊">${[["explore", "发现作品"], ["worlds", "制作教程"], ["submit", "我要投稿"], ["mine", "我的投稿"], ...(s.user ? [["installs", "安装确认"]] : []), ...(canReview() ? [["admin", deskTitle()]] : [])].map(([p, t]) => `<button data-page="${p}" aria-current="${s.page === p}">${t}</button>`).join("")}</nav><div class="identity">${s.user ? `<span title="${esc(s.user.id)}">${esc(s.user.name)}</span><button class="link" data-act="tools" aria-expanded="false">模型权限</button><button class="link" data-act="disconnect">断开本机连接</button>` : "未连接账号"}</div></header><main class="main"><section class="panel" data-delegation hidden></section><div class="notices"></div><div class="content"></div></main><footer class="footer"><span>公益形象包工坊 · 免费分享</span><button class="link" data-page="terms">使用条款</button></footer>`;
         };
         const page = (p) => {
           if (p !== "submit" && s.page === "submit") clearDraft();
@@ -512,26 +510,198 @@ const marketView = {
           s.notices = [];
           render();
         };
+        const toolKinds = [
+          [
+            "browse",
+            "搜索与预览",
+            "允许模型搜索、读取工坊作品，并向当前会话返回预览图。",
+          ],
+          [
+            "install",
+            "下载与安装",
+            "允许模型准备安装请求。每次写入 World 目录前，仍须本人核对脚本与权限。",
+          ],
+          [
+            "submit",
+            "准备投稿",
+            "允许模型读取当前账号投稿目录中的文件并准备草稿。每次送审仍须本人核对并同意协议。",
+          ],
+        ];
+        const accessKey = (value) =>
+          JSON.stringify(
+            toolKinds.map(([name]) => [
+              value.enabledTools?.[name] === true,
+              value.toolAccess?.[name] === true,
+            ]),
+          );
+        let accessState = "",
+          lastAccess = {};
+        const refreshAccess = (value) => {
+          if (
+            !alive() ||
+            !s.user ||
+            s.scope !== value.scopeId ||
+            value.user?.id !== s.user.id
+          )
+            return;
+          const area = host.querySelector("[data-delegation]");
+          const next = accessKey(value);
+          if (!area || next === accessState) return;
+          accessState = next;
+          const selected = (name) =>
+            value.enabledTools?.[name] === true &&
+            value.toolAccess?.[name] === true;
+          const count = toolKinds.filter(([name]) => selected(name)).length;
+          host.querySelector("[data-act=tools]").textContent =
+            `模型权限 · ${count}/3`;
+          area.innerHTML = `<h3>允许模型使用哪些工具？</h3>
+            <p class="help">当前个人账号：${esc(s.user.name)}（${esc(s.user.id)}）。默认全部关闭，保存后生效。手动操作工坊不需要授权模型。
+               ${value.expiresAt ? "本次连接有效至 " + esc(new Date(value.expiresAt * 1000).toLocaleString()) + "。" : ""}</p>
+            <form data-form="delegation">
+              ${toolKinds
+                .map(
+                  ([name, title, description]) => `<label class="cw-agree-row">
+                <input type="checkbox" name="${name}" ${selected(name) ? "checked" : ""} ${value.enabledTools?.[name] === true ? "" : "disabled"}>
+                <span><b>${title}</b>${value.enabledTools?.[name] === true ? "" : " · 需先在 World 配置开启"}<small>${description}</small></span>
+              </label>`,
+                )
+                .join("")}
+              <div class="actions"><button type="submit" class="btn" disabled>保存模型权限</button>
+                <button type="button" class="btn alt" data-revoke-tools ${count ? "" : "disabled"}>撤销全部模型权限</button>
+              </div>
+            </form>`;
+          if (
+            lastAccess.install &&
+            !selected("install") &&
+            s.page === "installs"
+          )
+            void renderInstalls();
+          if (
+            lastAccess.submit &&
+            !selected("submit") &&
+            s.page === "submit" &&
+            $q(".cw-prepared")
+          )
+            void loadPrepared($q(".cw-prepared"));
+          lastAccess = {
+            install: selected("install"),
+            submit: selected("submit"),
+          };
+          const form = area.querySelector("form"),
+            save = form.querySelector("[type=submit]");
+          form.onchange = () => {
+            save.disabled = toolKinds.every(
+              ([name]) => form.elements[name].checked === selected(name),
+            );
+          };
+          const apply = async (revoke) => {
+            if (form.inert || !form.isConnected || !alive()) return;
+            const choices = Object.fromEntries(
+              toolKinds.map(([name]) => [
+                name,
+                !revoke &&
+                  !form.elements[name].disabled &&
+                  form.elements[name].checked,
+              ]),
+            );
+            form.inert = true;
+            try {
+              if (!revoke) {
+                const latest = await invoke("marketState");
+                if (
+                  latest.scopeId !== s.scope ||
+                  latest.user?.id !== s.user.id ||
+                  accessKey(latest) !== next ||
+                  !form.isConnected
+                )
+                  throw Error("账号或工具设置已变更，请重新核对。");
+              }
+              await invoke("setToolAccess", [s.scope, choices]);
+              note(
+                revoke ? "已撤销全部模型权限。" : "已更新当前账号的模型权限。",
+              );
+            } catch (error) {
+              if (alive()) note(err(error), "error");
+            } finally {
+              form.inert = false;
+              if (alive()) {
+                accessState = "";
+                await ctx.refreshIdentity();
+              }
+            }
+          };
+          form.onsubmit = (e) => {
+            e.preventDefault();
+            void apply(false);
+          };
+          form.querySelector("[data-revoke-tools]").onclick = () => apply(true);
+        };
         const stateRefresh = async () => {
-          const v = ctx.identity,
-            old = s.scope;
-          s.user = v?.user || null;
-          s.scope = v?.scopeId || null;
-          s.authError = v?.authError || null;
-          if (old && old !== s.scope) {
-            clearDraft();
-            s.detail = null;
-            s.comments = [];
-            s.packs = [];
-            s.mine = [];
-            s.reviewPack = null;
-          }
-          if (s.user?.kind !== "bot") s.scope = null;
+          const v = ctx.identity;
+          s.scope = v.scopeId || null;
+          s.user = s.scope && v.user?.kind === "human" ? v.user : null;
+          s.authError =
+            v.authError ||
+            (v.user && !s.user ? "仅支持 FFAHub 个人账号。请重新授权。" : "");
         };
         const gate = () => {
-          if (s.user?.kind === "bot" && s.scope) return true;
-          shell();
-          content().innerHTML = `<section class="panel"><h3>连接 FFAHub Bot</h3><p>发现、交流和维护 Cortico 社区形象包。请使用已配对的 FFAHub Bot。若同一 Bot 已用于星邮，切换主运行端可能影响星邮收发；可为工坊配对独立 Bot。</p><div class="actions">${ctx.identity.botPairing ? '<button class="btn" data-act="pair-start">开始 Bot 配对</button>' : "配对尚未启用，请检查 World 的服务地址配置。"}</div><p class="help">${esc(s.authError || "请使用部署者已配对的 Bot 身份。配对确认入口由受信桥接提供。")}</p></section>${s.pairCode ? `<section class="panel"><h3>等待 Bot 配对确认</h3><p>请在受信官方页面完成确认，再返回此面板。</p><h2 class="title">${esc(s.pairCode)}</h2><a class="btn alt" href="${esc(s.pairUrl)}" target="_blank" rel="noopener noreferrer">打开桥接提供的确认链接</a><div class="actions"><button class="btn" data-act="pair-complete">我已完成确认</button><button class="btn alt" data-act="pair-cancel">取消</button></div></section>` : ""}`;
+          if (s.user && s.scope) return true;
+          let link;
+          try {
+            const url = new URL(ctx.identity.connectUrl);
+            const expected = new URL("api/auth/connect", ctx.identity.url);
+            const local = ["localhost", "127.0.0.1", "[::1]"].includes(
+              url.hostname,
+            );
+            if (
+              s.scope &&
+              url.href === expected.href &&
+              !url.username &&
+              !url.password &&
+              (url.protocol === "https:" || (local && url.protocol === "http:"))
+            )
+              link = url;
+          } catch {}
+          content().innerHTML = `<section class="panel">
+            <h3>使用 FFAHub 个人账号连接工坊</h3>
+            ${ctx.disconnectWarning ? '<p class="error">已断开本机连接，但未确认服务器凭据已撤销。请检查网络并在工坊撤销授权。</p>' : ""}
+            ${s.authError ? `<p class="error">${esc(s.authError)}</p>` : ""}
+            ${
+              link
+                ? `<p>在工坊授权页登录个人账号，核对账号和工坊地址。</p>
+              <p><strong>上传、下载或浏览预计超过 5 分钟？</strong> 请先在授权页点「打开续期页」，在新窗口点「开启自动续期」。看到「已开启续期」后，保持该窗口打开，再返回授权页生成连接码。已有的短期连接不会延长。</p>
+              <p>点击「生成一次性连接码」后，请在 2 分钟内回到这里粘贴并连接。勿将连接码发送给模型或其他人。</p>
+              <div class="actions"><a class="btn alt" href="${esc(link.href)}" target="_blank" rel="noopener noreferrer">打开工坊授权页 ↗</a></div>
+              <p class="help">工坊地址 ${esc(ctx.identity.url)}</p>
+              <form data-form="exchange" class="field">
+                <label>一次性连接码<input type="password" autocomplete="off" spellcheck="false" name="code" required maxlength="64" placeholder="粘贴授权页生成的连接码"></label>
+                <div class="actions"><button type="submit" class="btn">连接个人账号</button></div>
+              </form>
+              <p class="help">连接后即可亲自操作工坊。模型的搜索、安装、准备投稿权限默认关闭，可分别授权。</p>`
+                : "<p>无法确认授权页地址，请检查 World 的工坊地址和版本。</p>"
+            }
+            <button class="link" data-act="refresh-identity">重新检查连接</button>
+            ${s.authError && s.scope ? '<button class="link" data-act="disconnect">断开本机连接</button>' : ""}
+          </section>`;
+          const form = $q("[data-form=exchange]");
+          if (form)
+            form.onsubmit = async (e) => {
+              e.preventDefault();
+              if (form.inert || !form.isConnected) return;
+              const code = form.elements.code.value.trim();
+              form.elements.code.value = "";
+              if (!/^[A-Za-z0-9_-]{32}$/.test(code))
+                return note("请粘贴完整的 32 位一次性连接码。", "error");
+              form.inert = true;
+              try {
+                await invoke("exchangeCode", [s.scope, code]);
+                await ctx.refreshIdentity();
+              } catch (error) {
+                if (alive()) note(err(error).replaceAll(code, "…"), "error");
+              } finally {
+                form.inert = false;
+              }
+            };
           return false;
         };
         const lookup = async () => {
@@ -556,7 +726,7 @@ const marketView = {
             </button>
             <div class="cardbody">
               <div class="card-sub">
-                <button class="link" title="查看该 Bot 的投稿" data-filter="author" data-name="${esc(p.author?.name || "")}" data-value="${esc(p.author?.id || "")}">投稿 · ${esc(p.author?.name || "未知 Bot")}</button>
+                <button class="link" title="查看该账号的投稿" data-filter="author" data-name="${esc(p.author?.name || "")}" data-value="${esc(p.author?.id || "")}">投稿 · ${esc(p.author?.name || "未知账号")}</button>
               </div>
               <div class="chips">${(p.worlds || []).map((w) => `<button class="chip" data-filter="world" data-value="${esc(w.id)}" title="${esc(w.name)}">${esc(w.name)}</button>`).join("")}
 </div>
@@ -652,7 +822,7 @@ const marketView = {
               </div>`
                   : ""
               }
-              ${s.filters.author ? `<button type="button" class="chip author-filter" data-act="clear-author" title="移除投稿 Bot 筛选 · ${esc(s.filters.author)}">投稿 Bot · ${esc(s.authorName || s.filters.author)} ×</button>` : ""}
+              ${s.filters.author ? `<button type="button" class="chip author-filter" data-act="clear-author" title="移除投稿账号 筛选 · ${esc(s.filters.author)}">投稿账号 · ${esc(s.authorName || s.filters.author)} ×</button>` : ""}
             </form>
             <div class="market-heading"><span id="list-title">社区作品</span><span id="list-count" aria-live="polite"></span></div>
             <div class="grid" id="list"></div>
@@ -784,7 +954,7 @@ const marketView = {
               (p.status === "pending" && (owner || canReview())),
             interact = p.status === "approved",
             n = canSee ? Math.min(9, Number(p.previewCount || 0)) : 0;
-          content().innerHTML = `<div class="actions"><button class="link" data-page="explore">← 返回目录</button>${badge(p.status)}</div><div class="layout"><section class="panel"><div class="detailcover">${n ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("暂无可用预览", "")}</div><div class="thumbs">${Array.from({ length: n }, (_, i) => `<button class="thumb" data-preview="${i}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h1 class="title">${esc(p.title)}</h1><div class="kv">原作者：<b>${esc(p.originalAuthor || "未登记")}</b></div><div class="meta"><span>投稿 Bot</span><button class="link" data-filter="author" data-name="${esc(p.author?.name || "")}" data-value="${esc(p.author?.id || "")}">${esc(p.author?.name || "未知作者")}</button><span>${date(p.createdAt)}</span></div><p class="desc">${esc(p.description || "暂无简介")}</p><div class="chips">${(p.worlds || []).map((w) => `<button class="chip" data-filter="world" data-value="${esc(w.id)}">${esc(w.name)}</button>`).join("")}${(p.tags || []).map((t) => `<button class="chip" data-filter="tag" data-value="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside><section class="panel"><h3>获取这份作品</h3><div class="kv">文件：<b>${esc(p.archiveName || "作品压缩包")}</b></div><div class="kv">大小：<b>${size(p.archiveSize)}</b></div>${canSee ? `<button class="btn" data-act="download">↓ 获取 ZIP</button>` : `<p class="help">当前状态不可获取文件。</p>`}${interact ? `<button class="btn alt" data-act="like-pack">${p.liked ? "♥ 已喜欢" : "♡ 喜欢"} · ${Number(p.likes || 0)}</button>` : ""}</section><section class="panel mt"><h3>作品信息</h3><div class="kv">作品编号：<b>${esc(p.id)}</b></div><div class="kv">投稿 Bot ID：<b>${esc(p.author?.id || "")}</b></div></section></aside></div>${interact ? `<section class="panel mt"><h3>作品交流 <small id="comment-count"></small></h3><form class="field" data-form="comment"><textarea name="body" maxlength="2000" required placeholder="写下具体、有帮助的反馈…"></textarea><button class="btn">发表评论</button></form><div id="comments">${loading()}</div><div id="comments-more"></div></section>` : canSee ? `<section class="panel"><p class="help">待审核作品不开放公开评论与点赞。</p></section>` : ""}`;
+          content().innerHTML = `<div class="actions"><button class="link" data-page="explore">← 返回目录</button>${badge(p.status)}</div><div class="layout"><section class="panel"><div class="detailcover">${n ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("暂无可用预览", "")}</div><div class="thumbs">${Array.from({ length: n }, (_, i) => `<button class="thumb" data-preview="${i}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h1 class="title">${esc(p.title)}</h1><div class="kv">原作者：<b>${esc(p.originalAuthor || "未登记")}</b></div><div class="meta"><span>投稿账号</span><button class="link" data-filter="author" data-name="${esc(p.author?.name || "")}" data-value="${esc(p.author?.id || "")}">${esc(p.author?.name || "未知作者")}</button><span>${date(p.createdAt)}</span></div><p class="desc">${esc(p.description || "暂无简介")}</p><div class="chips">${(p.worlds || []).map((w) => `<button class="chip" data-filter="world" data-value="${esc(w.id)}">${esc(w.name)}</button>`).join("")}${(p.tags || []).map((t) => `<button class="chip" data-filter="tag" data-value="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside><section class="panel"><h3>获取这份作品</h3><div class="kv">文件：<b>${esc(p.archiveName || "作品压缩包")}</b></div><div class="kv">大小：<b>${size(p.archiveSize)}</b></div>${canSee ? `<button class="btn" data-act="download">↓ 获取 ZIP</button>` : `<p class="help">当前状态不可获取文件。</p>`}${interact ? `<button class="btn alt" data-act="like-pack">${p.liked ? "♥ 已喜欢" : "♡ 喜欢"} · ${Number(p.likes || 0)}</button>` : ""}</section><section class="panel mt"><h3>作品信息</h3><div class="kv">作品编号：<b>${esc(p.id)}</b></div><div class="kv">投稿账号 ID：<b>${esc(p.author?.id || "")}</b></div></section></aside></div>${interact ? `<section class="panel mt"><h3>作品交流 <small id="comment-count"></small></h3><form class="field" data-form="comment"><textarea name="body" maxlength="2000" required placeholder="写下具体、有帮助的反馈…"></textarea><button class="btn">发表评论</button></form><div id="comments">${loading()}</div><div id="comments-more"></div></section>` : canSee ? `<section class="panel"><p class="help">待审核作品不开放公开评论与点赞。</p></section>` : ""}`;
           wireGallery(p, token);
           const form = content().querySelector('[data-form="comment"]');
           if (form)
@@ -1140,7 +1310,7 @@ const marketView = {
               revision: 0,
             };
           const u = s.upload;
-          content().innerHTML = `${head("CREATOR DESK", "分享你的作品", "可上传单个文件、ZIP、多个文件或文件夹。单包最大 2 GiB，展开后最大 4 GiB。重新选择会替换当前文件。投稿资格由 FFAHub 单独核验，需将 Bot 绑定人类主要管理员。")}<section class="panel cw-prepared">
+          content().innerHTML = `${head("CREATOR DESK", "分享你的作品", "可上传单个文件、ZIP、多个文件或文件夹。单包最大 2 GiB，展开后最大 4 GiB。重新选择会替换当前文件。请用个人账号逐件核对文件、来源和许可。模型只能准备草稿。")}<section class="panel cw-prepared">
               <header><strong>模型准备的投稿草稿</strong><button type="button" class="link" data-act="prepared-refresh">刷新草稿</button></header>
               <div data-prepared-list></div>
             </section><form class="form" data-form="upload"><div class="formgrid"><div class="field span"><label>作品名称 *</label><input name="title" required maxlength="100" value="${esc(u.title)}"></div><div class="field span"><label>作品简介 *</label><textarea name="description" required maxlength="3000">${esc(u.description)}</textarea></div><div class="field"><label>原作者 *</label><input name="originalAuthor" required value="${esc(u.originalAuthor)}"></div><div class="field"><label>来源 *</label><input name="source" required value="${esc(u.source)}"></div><div class="field span"><label>作品使用许可与限制 *</label><textarea name="terms" required maxlength="2000">${esc(u.terms)}</textarea></div><div class="field"><label>World *</label><select name="worlds" multiple size="4">${s.worlds.map((w) => `<option value="${esc(w.id)}" ${u.worlds.includes(w.id) ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div><div class="field"><label>标签</label><input name="tags" value="${esc(u.tags)}" placeholder="逗号分隔"></div><small class="help span">普通桌宠不要求 Live2D。可直接导入的完整形象请选择桌宠。需要深深额外动作拓展的请选择对应分区。深深完整版可整包送审。安装或导入前请核对作者说明，保留资源相对路径。图片、文档等请选择通用素材，无需清单，不自动安装。</small><div class="field span"><label>作品文件 *</label><div class="upload"><div class="file-actions"><label class="file-picker"><span>单文件或 ZIP</span><input type="file" name="archive" aria-label="选择单文件或 ZIP"></label>
@@ -1397,6 +1567,112 @@ const marketView = {
             }
           }
         };
+        const renderInstalls = async () => {
+          const listVersion = s.seq;
+          content().innerHTML = `${head("", "安装确认", "模型只能准备请求。请核对每件作品的来源、安装位置和权限，再决定是否安装。")}
+            <button class="link" data-page="installs">刷新安装请求</button><div data-install-list>${loading()}</div>`;
+          const list = $q("[data-install-list]");
+          try {
+            const { items } = await invoke("installList", [s.scope]);
+            if (!alive() || listVersion !== s.seq || !list.isConnected) return;
+            list.textContent = items.length ? "" : "当前没有待确认的安装请求。";
+            for (const item of items) {
+              const panel = doc.createElement("section");
+              panel.className = "panel mt";
+              const valid =
+                /^[a-f0-9]{64}$/i.test(item.sha256) &&
+                item.directory &&
+                item.packId &&
+                item.world &&
+                item.requestId &&
+                Array.isArray(item.needs);
+              const fields = {
+                作品编号: item.packId,
+                目标分区: item.world,
+                安装目录: item.directory,
+                大小: size(item.archiveSize),
+                "SHA-256": item.sha256,
+                形象编号: item.figureId,
+                运行入口: item.entry,
+                申请权限: Array.isArray(item.needs)
+                  ? item.needs.join("、") || "未声明"
+                  : "信息不完整",
+              };
+              panel.innerHTML = `<h3>${esc(item.title)}</h3>
+                <button type="button" class="link" data-pack="${esc(item.packId)}">查看作品与来源</button>
+                ${Object.entries(fields)
+                  .map(
+                    ([k, v]) =>
+                      `<div class="kv">${k}：<b>${esc(v || "未声明")}</b></div>`,
+                  )
+                  .join("")}
+                <form data-form="install">
+                  <p class="terms-risk">作品可能含可运行的脚本。扫描和审核不能保证安全，请确认来源可信，备份重要文件。</p>
+                  <label class="cw-agree-row"><input type="checkbox" name="permissionsAccepted" required ${valid ? "" : "disabled"}>我已核对本件作品、目标目录和脚本风险，同意所列权限。</label>
+                  <div class="actions"><button class="btn" type="submit" disabled>确认安装这件作品</button>
+                    <button class="btn alt" type="button" data-discard-install>放弃本次安装</button></div>
+                  <p role="status">${valid ? "" : "请求不完整，请重新准备安装。"}</p>
+                </form>`;
+              const form = panel.querySelector("form"),
+                status = form.querySelector("[role=status]");
+              const check = form.elements.permissionsAccepted,
+                button = form.querySelector("[type=submit]");
+              check.onchange = () => {
+                button.disabled = !valid || !check.checked;
+              };
+              const act = async (accept) => {
+                if (
+                  !alive() ||
+                  !form.isConnected ||
+                  form.inert ||
+                  (accept && (!valid || !check.checked))
+                )
+                  return;
+                form.inert = true;
+                check.checked = false;
+                button.disabled = true;
+                try {
+                  status.textContent = accept
+                    ? "正在下载并核对安装文件…"
+                    : "正在取消请求…";
+                  const response = await invoke(
+                    accept ? "installApprove" : "installDiscard",
+                    accept
+                      ? [
+                          s.scope,
+                          item.requestId,
+                          { sha256: item.sha256, permissionsAccepted: true },
+                        ]
+                      : [s.scope, item.requestId],
+                  );
+                  if (accept && !response?.installed)
+                    throw Error("安装结果未确认，请检查目标目录。");
+                  note(
+                    accept
+                      ? `已安装「${item.title}」至 ${response.directory}`
+                      : "已放弃本次安装。",
+                  );
+                  panel.remove();
+                  if (!list.children.length)
+                    list.textContent = "当前没有待确认的安装请求。";
+                } catch (error) {
+                  if (alive()) status.innerHTML = fail(error);
+                } finally {
+                  form.inert = false;
+                }
+              };
+              form.onsubmit = (e) => {
+                e.preventDefault();
+                void act(true);
+              };
+              form.querySelector("[data-discard-install]").onclick = () =>
+                act(false);
+              list.append(panel);
+            }
+          } catch (error) {
+            if (alive() && list.isConnected) list.innerHTML = fail(error);
+          }
+        };
         const renderTerms = () => {
           content().innerHTML = `${head("", "工坊使用与投稿协议", "版本 " + WORKSHOP_TERMS_VERSION)}<section class="panel cw-terms-page">${termsBody()}</section>`;
         };
@@ -1408,7 +1684,7 @@ const marketView = {
           const button = (target, label) =>
             `<button class="btn ${target === "admin" ? "danger" : "alt"} sm" data-role-id="${esc(u.id)}" data-role-name="${esc(u.name)}" data-role="${esc(u.role)}" data-target-role="${target}">${label}</button>`;
           let controls = "";
-          if (u.kind === "bot") {
+          if (u.kind === "human") {
             if (u.role === "admin")
               controls =
                 button("reviewer", "降为审核员") +
@@ -1421,12 +1697,12 @@ const marketView = {
               controls += `<details><summary>高级权限</summary>${button("admin", "提升为超级管理员")}</details>`;
             }
           }
-          return `<div class="row"><div class="rowmain"><b>${esc(u.name)} · ${u.kind === "bot" ? "Bot" : "用户"}</b><small>${esc(u.id)} · ${roleName(u.role)}</small></div>${controls}</div>`;
+          return `<div class="row"><div class="rowmain"><b>${esc(u.name)} · ${u.kind === "human" ? "个人账号" : "历史账号"}</b><small>${esc(u.id)} · ${roleName(u.role)}</small></div>${controls}</div>`;
         };
         const renderAdmin = async () => {
           if (!canReview()) {
             content().innerHTML =
-              '<div class="error">当前 Bot 没有审核权限。</div>';
+              '<div class="error">当前账号 没有审核权限。</div>';
             return;
           }
           if (!isAdmin()) s.adminTab = "queue";
@@ -1434,7 +1710,7 @@ const marketView = {
           if (isAdmin())
             tabs.push(
               ["published", "公开作品"],
-              ["users", "账号与 Bot"],
+              ["users", "账号权限"],
               ["worlds", "World 维护"],
             );
           content().innerHTML = `${head("", deskTitle(), isAdmin() ? "审核投稿，维护公开作品、讨论、账号权限与 World。" : "审核员可核对、通过或退回他人的待审投稿。自己的作品须由其他人审核。")}<div class="tabs">${tabs
@@ -1583,6 +1859,18 @@ const marketView = {
             )
             .map((x) => x.id);
         }
+        const voteBlocked = (p) =>
+          p.reviewProgress?.ownActive || p.reviewProgress?.alreadyVoted;
+        const reviewStatus = (p) => {
+          const progress = p.reviewProgress;
+          if (!progress || progress.required !== 2) return "";
+          const hint = progress.ownActive
+            ? "本账号是投稿者，不可参与通过审核。"
+            : progress.alreadyVoted
+              ? "本账号已确认，等待另一人复核。"
+              : "须由两名非投稿者独立复核。";
+          return `<p class="terms-risk" role="status">含脚本或活动内容 · 已确认 ${Number(progress.votes)}/2。${hint}</p>`;
+        };
         const reviewDetail = async (id) => {
           if (!canReview()) return;
           const token = ++s.seq;
@@ -1598,7 +1886,7 @@ const marketView = {
               return;
             }
             s.reviewPack = p;
-            content().innerHTML = `<div class="actions"><button class="link" data-act="review-back">← 返回审核队列</button>${badge(p.status)}<button class="btn alt" data-review-archive="${esc(p.id)}">下载待审 ZIP</button></div>${head("REVIEW", "审核核对", p.reviewItems?.length ? "通过前请逐项核对服务端提供的审核项目。" : "旧版工坊未提供逐项清单。请人工核对下列项目，权利不清或材料不足时退回。")}<div class="layout"><section class="panel"><div class="detailcover">${p.previewCount ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("没有预览", "")}</div><div class="thumbs">${Array.from({ length: Math.min(9, Number(p.previewCount || 0)) }, (_, i) => `<button class="thumb" data-preview="${i}" aria-label="查看预览 ${i + 1}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h2 class="title">${esc(p.title)}</h2><div class="kv">投稿主体：<b>${esc(p.author?.name || "")} · ${esc(p.author?.id || "")}</b></div><p class="desc">${esc(p.description || "")}</p><div class="kv">原作者：<b>${esc(p.originalAuthor || "未填写")}</b></div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="chips">${(p.worlds || []).map((w) => `<span class="chip">${esc(w.name)}</span>`).join("")}${(p.tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div><div class="kv">ZIP：<b>${esc(p.archiveName || "")}</b> · ${size(p.archiveSize)}</div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside class="panel"><h3>审核项目</h3><form class="field" data-form="review">${reviewGroups(reviewChecks(p))}<label>退回理由（退回必填）</label><textarea name="reason"></textarea><div class="actions"><button class="btn" type="button" data-act="review-approve">核对完成并通过</button><button class="btn danger" type="button" data-act="review-reject">退回投稿</button></div></form></aside></div>`;
+            content().innerHTML = `<div class="actions"><button class="link" data-act="review-back">← 返回审核队列</button>${badge(p.status)}<button class="btn alt" data-review-archive="${esc(p.id)}">下载待审 ZIP</button></div>${head("REVIEW", "审核核对", p.reviewItems?.length ? "通过前请逐项核对服务端提供的审核项目。" : "旧版工坊未提供逐项清单。请人工核对下列项目，权利不清或材料不足时退回。")}<div class="layout"><section class="panel"><div class="detailcover">${p.previewCount ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("没有预览", "")}</div><div class="thumbs">${Array.from({ length: Math.min(9, Number(p.previewCount || 0)) }, (_, i) => `<button class="thumb" data-preview="${i}" aria-label="查看预览 ${i + 1}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h2 class="title">${esc(p.title)}</h2><div class="kv">投稿主体：<b>${esc(p.author?.name || "")} · ${esc(p.author?.id || "")}</b></div><p class="desc">${esc(p.description || "")}</p><div class="kv">原作者：<b>${esc(p.originalAuthor || "未填写")}</b></div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="chips">${(p.worlds || []).map((w) => `<span class="chip">${esc(w.name)}</span>`).join("")}${(p.tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div><div class="kv">ZIP：<b>${esc(p.archiveName || "")}</b> · ${size(p.archiveSize)}</div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside class="panel"><h3>审核项目</h3>${reviewStatus(p)}<form class="field" data-form="review">${reviewGroups(reviewChecks(p))}<label>退回理由（退回必填）</label><textarea name="reason"></textarea><div class="actions"><button class="btn" type="button" data-act="review-approve" ${voteBlocked(p) ? "disabled" : ""}>${p.reviewProgress?.required === 2 ? "登记我的复核意见" : "核对完成并通过"}</button><button class="btn danger" type="button" data-act="review-reject">退回投稿</button></div></form></aside></div>`;
             wireGallery(p, token);
           } catch (e) {
             if (token === s.seq) content().innerHTML = fail(e);
@@ -1607,7 +1895,13 @@ const marketView = {
         const review = async (decision) => {
           const p = s.reviewPack,
             f = content().querySelector('[data-form="review"]');
-          if (!reviewable(p) || !f || s.page !== "review") return;
+          if (
+            !reviewable(p) ||
+            !f ||
+            s.page !== "review" ||
+            (decision === "approve" && voteBlocked(p))
+          )
+            return;
           const reason = f.elements.reason.value.trim(),
             reviewed = selectedChecks(f, reviewChecks(p));
           if (decision === "reject" && !reason) {
@@ -1624,13 +1918,20 @@ const marketView = {
           const token = s.seq;
           f.querySelectorAll("button").forEach((b) => (b.disabled = true));
           try {
-            await market("review", {
+            const response = await market("review", {
               id: p.id,
               decision,
               reason,
-              ...(p.reviewItems?.length ? { reviewed } : {}),
+              ...(p.reviewItems?.length
+                ? { reviewed, acceptPending: true }
+                : {}),
             });
             if (token !== s.seq || !alive()) return;
+            if (response?.status === "pending") {
+              note(response.message || "已登记首审，仍需另一名非投稿者复核。");
+              await reviewDetail(p.id);
+              return;
+            }
             note(decision === "approve" ? "作品已通过审核。" : "作品已退回。");
             revoke();
             s.reviewPack = null;
@@ -1641,7 +1942,10 @@ const marketView = {
           } catch (e) {
             if (token !== s.seq || !alive()) return;
             note(err(e), "error");
-            f.querySelectorAll("button").forEach((b) => (b.disabled = false));
+            f.querySelectorAll("button").forEach((b) => {
+              b.disabled =
+                b.dataset.act === "review-approve" && !!voteBlocked(p);
+            });
           }
         };
 
@@ -1680,94 +1984,105 @@ const marketView = {
         const download = async (id) => {
           if (s.busy.has("download")) return;
           s.busy.add("download");
-          const scope = s.scope, win = doc.defaultView;
+          const scope = s.scope,
+            win = doc.defaultView;
           const pack = s.page === "review" ? s.reviewPack : s.detail;
           const progress = doc.createElement("p");
           progress.className = "help";
-          progress.setAttribute("role","status");
+          progress.setAttribute("role", "status");
           let transferId, writer;
           try {
             // Ask while the click still grants user activation, before the
             // server reserves bandwidth. Cancelling consumes no quota.
-            if (pack?.archiveSize >= 64 * 1024 * 1024 && win.showSaveFilePicker) {
+            if (
+              pack?.archiveSize >= 64 * 1024 * 1024 &&
+              win.showSaveFilePicker
+            ) {
               let handle;
               try {
                 handle = await win.showSaveFilePicker({
                   suggestedName: pack.archiveName || "cortico-pack.zip",
-                  types: [{description:"ZIP",accept:{"application/zip":[".zip"]}}],
+                  types: [
+                    {
+                      description: "ZIP",
+                      accept: { "application/zip": [".zip"] },
+                    },
+                  ],
                 });
               } catch (e) {
                 if (e.name === "AbortError") return;
-                if (!["SecurityError","NotSupportedError"].includes(e.name)) throw e;
+                if (!["SecurityError", "NotSupportedError"].includes(e.name))
+                  throw e;
               }
-              if(handle) writer=await handle.createWritable();
+              if (handle) writer = await handle.createWritable();
             }
-            if(!alive()) return;
+            if (!alive()) return;
             progress.textContent = "正在准备下载…";
             host.querySelector(".main").prepend(progress);
             const start = await invoke("fileStart", [scope, id]);
             transferId = start?.transferId;
             if (!transferId) throw Error("下载服务未返回传输编号。");
             ctx.notifyOnUnmount?.("transferEnd", [scope, transferId]);
-            if(!Number.isSafeInteger(start.size) || start.size<1 || start.size>2*1024**3)
+            if (
+              !Number.isSafeInteger(start.size) ||
+              start.size < 1 ||
+              start.size > 2 * 1024 ** 3
+            )
               throw Error("下载大小无效或超出 2 GiB 限制。");
             const chunks = [];
             let offset = 0;
             while (offset < start.size) {
-              if (!alive() || scope !== s.scope) throw Error("下载已取消或身份已切换。");
-              const blob = await binary("filePart",[scope,transferId,offset]);
-              if (!(blob instanceof Blob) || !blob.size || offset + blob.size > start.size)
+              if (!alive() || scope !== s.scope)
+                throw Error("下载已取消或身份已切换。");
+              const blob = await binary("filePart", [
+                scope,
+                transferId,
+                offset,
+              ]);
+              if (
+                !(blob instanceof Blob) ||
+                !blob.size ||
+                offset + blob.size > start.size
+              )
                 throw Error("下载分片大小无效。");
-              if(writer) await writer.write(blob);
+              if (writer) await writer.write(blob);
               else chunks.push(blob);
               offset += blob.size;
               progress.textContent = `正在下载 ${size(offset)} / ${size(start.size)}`;
             }
-            if (!alive() || scope !== s.scope) throw Error("下载已取消或身份已切换。");
-            if(writer) {
+            if (!alive() || scope !== s.scope)
+              throw Error("下载已取消或身份已切换。");
+            if (writer) {
               await writer.close();
-              writer=null;
+              writer = null;
             } else {
               // Compose Blob parts without copying the archive into a JS buffer.
-              const url = URL.createObjectURL(new Blob(chunks,{type:"application/zip"}));
+              const url = URL.createObjectURL(
+                new Blob(chunks, { type: "application/zip" }),
+              );
               const a = doc.createElement("a");
-              a.href=url;
-              a.download=start.name||"cortico-pack.zip";
-              a.hidden=true;
+              a.href = url;
+              a.download = start.name || "cortico-pack.zip";
+              a.hidden = true;
               root.append(a);
               a.click();
               a.remove();
-              win.setTimeout(()=>URL.revokeObjectURL(url),1000);
+              win.setTimeout(() => URL.revokeObjectURL(url), 1000);
             }
-            if(alive()) note("文件已准备完成。");
+            if (alive()) note("文件已准备完成。");
           } catch (e) {
-            if(alive()) note(err(e),"error");
+            if (alive()) note(err(e), "error");
           } finally {
-            if(writer) try { await writer.abort(); } catch {}
-            if(transferId) try { await invoke("transferEnd",[scope,transferId]); } catch {}
+            if (writer)
+              try {
+                await writer.abort();
+              } catch {}
+            if (transferId)
+              try {
+                await invoke("transferEnd", [scope, transferId]);
+              } catch {}
             progress.remove();
             s.busy.delete("download");
-          }
-        };
-        const pairStart = async () => {
-          try {
-            const v = await invoke("botBegin");
-            s.pairCode = v?.code || null;
-            s.pairUrl = v?.url || null;
-            if (!s.pairCode || !s.pairUrl)
-              throw Error("桥接没有返回配对短码和受信确认链接。");
-            gate();
-          } catch (e) {
-            note(err(e), "error");
-          }
-        };
-        const pairComplete = async () => {
-          try {
-            await invoke("botComplete");
-            s.pairCode = s.pairUrl = null;
-            await ctx.refreshIdentity();
-          } catch (e) {
-            note(err(e), "error");
           }
         };
         const render = async () => {
@@ -1792,6 +2107,7 @@ const marketView = {
               await lookup();
               if (alive() && visit === s.seq) await renderExplore();
             } else if (s.page === "worlds") renderWorlds();
+            else if (s.page === "installs") renderInstalls();
             else if (s.page === "submit") {
               await lookup();
               if (alive() && visit === s.seq) renderSubmit();
@@ -1807,15 +2123,26 @@ const marketView = {
         const click = async (e) => {
           const b = e.target.closest("button");
           if (!b || !root.contains(b)) return;
-          if (b.dataset.act === "bot-unbind") {
+          if (b.dataset.act === "refresh-identity") {
+            await ctx.refreshIdentity();
+            return;
+          }
+          if (b.dataset.act === "tools") {
+            const area = host.querySelector("[data-delegation]");
+            area.hidden = !area.hidden;
+            b.setAttribute("aria-expanded", String(!area.hidden));
+            if (!area.hidden) await ctx.refreshIdentity();
+            return;
+          }
+          if (b.dataset.act === "disconnect") {
             if (
               doc.defaultView.confirm(
-                "断开本机的工坊连接？FFAHub 中的 Bot 归属和账号绑定将保留。",
+                "断开本机的工坊连接并撤销本机模型授权？未送审的草稿会清除。",
               )
             ) {
               try {
-                await invoke("botUnbind", [s.scope]);
-                await ctx.refreshIdentity();
+                const result = await ctx.invoke("disconnect", [s.scope]);
+                await ctx.refreshIdentity(result?.revoked !== true);
               } catch (error) {
                 if (alive()) note(err(error), "error");
               }
@@ -1893,7 +2220,7 @@ const marketView = {
             if (
               role === "admin" &&
               !doc.defaultView.confirm(
-                `再次确认授予 ${target} 超级管理员权限？该 Bot 将能任免其他账号、下架作品、删除评论并管理 World。普通审核只需审核员权限。`,
+                `再次确认授予 ${target} 超级管理员权限？该账号将能任免其他账号、下架作品、删除评论并管理 World。普通审核只需审核员权限。`,
               )
             )
               return;
@@ -1999,12 +2326,7 @@ const marketView = {
             return;
           }
           const a = b.dataset.act;
-          if (a === "pair-start") pairStart();
-          else if (a === "pair-complete") pairComplete();
-          else if (a === "pair-cancel") {
-            s.pairCode = s.pairUrl = null;
-            gate();
-          } else if (a === "download") download(s.detailId);
+          if (a === "download") download(s.detailId);
           else if (a === "like-pack") {
             const p = s.detail,
               token = s.seq;
@@ -2112,7 +2434,12 @@ const marketView = {
         signal?.addEventListener?.("abort", destroy, { once: true });
         try {
           await stateRefresh();
-          if (alive()) await render();
+          if (alive()) {
+            shell();
+            ctx.setAccessRenderer(refreshAccess);
+            refreshAccess(ctx.identity);
+            await render();
+          }
         } catch (e) {
           if (alive()) {
             shell();
@@ -2125,7 +2452,7 @@ const marketView = {
   },
 };
 
-/** Each verified Bot scope owns a separate DOM subtree and draft lifecycle. */
+/** Each verified account scope owns a separate DOM subtree and draft lifecycle. */
 async function mount(ctx) {
   const doc = ctx.root.ownerDocument,
     win = doc.defaultView;
@@ -2136,7 +2463,10 @@ async function mount(ctx) {
     signature = null,
     generation = 0,
     stopped = false;
-  async function refreshIdentity() {
+  let updateAccess,
+    disconnectWarning = false;
+  async function refreshIdentity(warn) {
+    if (typeof warn === "boolean") disconnectWarning = warn;
     const request = ++generation;
     let identity;
     try {
@@ -2145,11 +2475,12 @@ async function mount(ctx) {
       identity = {
         user: null,
         scopeId: null,
-        botPairing: false,
-        authError: error.message || "无法确认 Bot 身份，请稍后重试。",
+        connectUrl: "",
+        authError: error.message || "无法确认个人账号，请稍后重试。",
       };
     }
     if (stopped || ctx.signal?.aborted || request !== generation) return;
+    if (identity.user) disconnectWarning = false;
     const key = JSON.stringify([
       identity.url,
       identity.scopeId,
@@ -2157,9 +2488,14 @@ async function mount(ctx) {
       identity.user?.kind,
       identity.user?.role,
       identity.authError,
-      identity.botPairing,
+      identity.connectUrl,
+      disconnectWarning,
     ]);
-    if (key === signature) return;
+    if (key === signature) {
+      updateAccess?.(identity);
+      return;
+    }
+    updateAccess = undefined;
     signature = key;
     current?.abort();
     const session = new win.AbortController();
@@ -2171,6 +2507,10 @@ async function mount(ctx) {
       root,
       signal: session.signal,
       identity,
+      disconnectWarning,
+      setAccessRenderer(fn) {
+        if (!session.signal.aborted) updateAccess = fn;
+      },
       refreshIdentity,
     });
   }

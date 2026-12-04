@@ -16,7 +16,7 @@ from server.app import app
 @pytest.fixture
 def client(tmp_path,monkeypatch):
     monkeypatch.setenv("WORKSHOP_DATA_DIR",str(tmp_path))
-    monkeypatch.setattr(auth,"principal",lambda request,**_:dict(id="artist",name="Artist",kind="bot"))
+    monkeypatch.setattr(auth,"principal",lambda request,**_:dict(id="artist",name="Artist",kind="human"))
     with TestClient(app,raise_server_exceptions=False) as http:
         yield http
 

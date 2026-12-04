@@ -24,11 +24,11 @@ def drill(root):
     assert len(result)>=7 and all(result.values()),result
     print("Kernel denial probes:",result,flush=True)
     os.environ.update(WORKSHOP_DATA_DIR=str(root/"store"),WORKSHOP_PUBLIC_URL="https://testserver",
-                      WORKSHOP_BOOTSTRAP_SUBJECT="chief",WORKSHOP_BOOTSTRAP_BOT_SUBJECT="chief",
+                      WORKSHOP_BOOTSTRAP_SUBJECT="chief",
                       WORKSHOP_EGRESS_KIB_S="0")
     def principal(request,**kwargs):
         uid=request.headers["X-Test"]
-        return dict(id=uid,name=uid,kind="bot" if hasattr(db,"upload_user") else "human")
+        return dict(id=uid,name=uid,kind="human")
     auth.principal=principal
     with TestClient(app,base_url="https://testserver") as c:
         def op(method,path,who="chief",**kw):

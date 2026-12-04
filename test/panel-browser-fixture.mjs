@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import workshop from "../world/index.mjs";
 
+const token = (subject) => "ws1_" + subject[0].toUpperCase().repeat(43);
 const repo = fileURLToPath(new URL("../", import.meta.url));
 export const browserEnabled = Boolean(
   process.env.WORKSHOP_TEST_PYTHON && process.env.WORKSHOP_TEST_PLAYWRIGHT,
@@ -28,7 +29,7 @@ export async function browserFixture(t) {
         PYTHONPATH: repo,
         WORKSHOP_DATA_DIR: join(directory, "data"),
         WORKSHOP_EGRESS_KIB_S: "32768",
-        WORKSHOP_BOOTSTRAP_BOT_SUBJECT: "admin",
+        WORKSHOP_BOOTSTRAP_SUBJECT: "admin",
       },
     },
   );
@@ -66,7 +67,8 @@ export async function browserFixture(t) {
     process.env.WORKSHOP_TEST_PLAYWRIGHT,
   );
   browser = await chromium.launch({
-    channel: process.env.WORKSHOP_TEST_BROWSER || "chrome",
+    ...(process.env.WORKSHOP_TEST_BROWSER?.includes("/") || process.env.WORKSHOP_TEST_BROWSER?.includes("\\")
+      ? {executablePath:process.env.WORKSHOP_TEST_BROWSER} : {channel:process.env.WORKSHOP_TEST_BROWSER || "chrome"}),
     headless: true,
   });
 
@@ -77,11 +79,13 @@ export async function browserFixture(t) {
       ...workshop.defaults(),
       marketUrl: base,
       submitEnabled: true,
+      installEnabled: Boolean(options.install),
+      figuresDir: join(directory, "figures"),
     };
     const world = workshop.create({
       cfg,
       dataDir: directory,
-      secret: (key) => secrets.get(key) ?? (subject ? "panel-" + subject : ""),
+      secret: (key) => secrets.get(key) ?? (subject ? token(subject) : ""),
       storeSecret: (key, value) => secrets.set(key, value),
     });
     const calls = [],
@@ -172,7 +176,7 @@ export async function browserFixture(t) {
   const request = (subject, path, opts) =>
     fetch(base + "api/" + path, {
       ...opts,
-      headers: { authorization: "Bearer panel-" + subject, ...opts?.headers },
+      headers: { authorization: "Bearer " + token(subject), ...opts?.headers },
     });
   return { mount, request, base };
 }

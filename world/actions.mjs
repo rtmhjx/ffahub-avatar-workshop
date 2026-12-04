@@ -22,7 +22,7 @@ export function marketAction(api,action,input={}) {
     case 'likeComment': return write('comments/'+id()+'/like','PUT',['liked']);
     case 'comment': return write('packs/'+id()+'/comments','POST',['body','parentId'],keyOf(input.key));
     case 'deleteComment': return write('comments/'+id(),'DELETE');
-    case 'review': return write('admin/packs/'+id()+'/review','POST',['decision','reason','reviewed']);
+    case 'review': return write('admin/packs/'+id()+'/review','POST',['decision','reason','reviewed','acceptPending']);
     case 'removePack': return write('admin/packs/'+id(),'DELETE');
     case 'users': return api.json(withQuery('admin/users',input,['q',...paging]));
     case 'setRole':

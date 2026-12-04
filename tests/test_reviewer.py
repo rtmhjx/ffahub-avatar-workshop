@@ -19,13 +19,12 @@ def as_user(subject):
 def client(tmp_path,monkeypatch):
     monkeypatch.setenv("WORKSHOP_DATA_DIR",str(tmp_path))
     monkeypatch.setenv("WORKSHOP_PUBLIC_URL","https://testserver")
-    monkeypatch.setenv("WORKSHOP_BOOTSTRAP_BOT_SUBJECT","boss")
     monkeypatch.setenv("WORKSHOP_BOOTSTRAP_SUBJECT","boss")
     monkeypatch.setenv("WORKSHOP_EGRESS_KIB_S","4096")
     def principal(request,**kwargs):
         uid=request.headers.get("X-Test-User")
         if uid:
-            return dict(id=uid,name=uid,kind="bot" if uid=="checker" or hasattr(db,"upload_user") else "human")
+            return dict(id=uid,name=uid,kind="human")
     monkeypatch.setattr(auth,"principal",principal)
     with TestClient(app,base_url="https://testserver") as http:
         for uid in ("boss","maker","checker"):
@@ -143,3 +142,34 @@ def test_private_transfer_and_prior_authority_do_not_survive_revocation(client):
     with pytest.raises(RuntimeError,match="no longer authorized"):
         media._check_staff_transfer("in-progress")
     assert client.get("/api/packs/"+pid,headers=h).status_code==200
+
+
+def test_upgrade_retires_bot_roles_without_transferring_them_to_humans(client):
+    with db.connect() as c:
+        c.execute("INSERT INTO users VALUES('old-boss','boss','bot','admin')")
+        c.execute("INSERT INTO users VALUES('old-checker','checker','bot','member')")
+        c.execute("INSERT INTO reviewer_grants(user_id) VALUES('old-checker')")
+        c.execute("INSERT INTO ffa_sessions VALUES('s','old-boss','boss','fixture',unixepoch()+300)")
+        c.execute("INSERT INTO ffa_world_tokens VALUES('w','s',unixepoch()+300)")
+    db.initialize()
+    with db.connect() as c:
+        assert not c.execute("SELECT 1 FROM ffa_world_tokens WHERE id='w'").fetchone()
+        assert c.execute("SELECT role FROM users WHERE id='old-boss'").fetchone()[0]=="member"
+        assert not c.execute("SELECT 1 FROM reviewer_grants WHERE user_id='old-checker'").fetchone()
+        assert db.current_role(c,"boss")=="admin"
+        assert db.current_role(c,"checker")=="member"
+        assert db.current_role(c,"old-boss") is None
+        assert not c.execute("PRAGMA foreign_key_check").fetchall()
+    assert grant(client,"old-boss","reviewer").status_code==404
+    assert client.get("/api/me",headers=as_user("old-boss")).status_code==403
+
+
+def test_only_validated_public_details_include_installation(client):
+    pid=submit(client,"maker")
+    url="/api/packs/"+pid
+    assert "installation" not in client.get(url,headers=as_user("maker")).json()
+    assert review(client,pid,actor="boss").status_code==200
+    assert client.get(url,headers=as_user("checker")).json()["installation"]=={"level":"standard","figures":[]}
+    with db.connect() as c:
+        c.execute("UPDATE packs SET description='changed' WHERE id=?",(pid,))
+    assert client.get(url,headers=as_user("checker")).status_code==409

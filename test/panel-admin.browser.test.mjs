@@ -3,7 +3,7 @@ import test from 'node:test';
 import {WORKSHOP_TERMS_VERSION} from '../world/panel.mjs';
 import {browserEnabled,browserFixture} from './panel-browser-fixture.mjs';
 
-test('native admin can change Bot roles and assign a World that its ordinary owner can maintain', {
+test('native admin can change account roles and assign a World that its ordinary owner can maintain', {
   skip:!browserEnabled,timeout:90000
 }, async t=>{
   const {mount,request}=await browserFixture(t);
@@ -179,7 +179,7 @@ test('reviewer approves and rejects others, has no admin controls, and loses sta
   await p.locator('[name=reason]').fill('不应提交');
   await grant('member');
   // A failed privileged request refreshes identity immediately, even with
-  // the same verified Bot and without a focus event.
+  // the same verified account and without a focus event.
   const reject=p.locator('[data-act=review-reject]');
   if(await reject.count()) await reject.evaluate(el=>el.click());
   await desk.waitFor({state:'detached'});

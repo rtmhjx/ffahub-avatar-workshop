@@ -48,9 +48,11 @@ async def browser_boundary(request: Request, call_next):
 def health():
     with db.connect() as c:
         c.execute("SELECT id FROM worlds LIMIT 1").fetchone()
-    return {"ok":True, "service":"avatar-workshop", "marketProtocol":2, "termsVersion":terms.document().version,
+    return {"ok":True, "service":"avatar-workshop", "marketProtocol":3, "termsVersion":terms.document().version,
             "authConfigured":os.getenv("FFA_SERVICE_ID",auth.SERVICE_ID)==auth.SERVICE_ID and
-                all(os.getenv(k) for k in ("FFA_SERVICE_SECRET","WORKSHOP_PUBLIC_URL"))}
+                os.getenv("FFA_CLIENT_ID")=="avatar-workshop-web" and
+                (os.getenv("FFA_WORKSHOP_LOGIN_SESSION")!="1" or bool(os.getenv("FFA_SERVICE_SECRET"))) and
+                all(os.getenv(k) for k in ("FFA_CLIENT_SECRET","WORKSHOP_PUBLIC_URL"))}
 
 
 @app.get("/api/terms")

@@ -9,7 +9,7 @@ const waitFor = async (test) => {
     if (await test()) return;
     await pause(10);
   }
-  assert.fail("Native panel did not reach the expected Bot scope");
+  assert.fail("Native panel did not reach the expected account scope");
 };
 const deferred = () => {
   let resolve;
@@ -18,7 +18,7 @@ const deferred = () => {
 };
 
 test(
-  "late A list cannot reappear after a native Bot A → B → A switch",
+  "late A list cannot reappear after a personal account A → B → A switch",
   {
     skip: !process.env.WORKSHOP_TEST_JSDOM,
     timeout: 15000,
@@ -45,7 +45,7 @@ test(
       globalThis.document = oldDocument;
       globalThis.window = oldWindow;
     });
-    let owner = "bot-a",
+    let owner = "actor-a",
       revision = 1,
       holdNext = true;
     const pending = deferred(),
@@ -53,7 +53,7 @@ test(
     const author = () => ({
       id: owner,
       name: owner,
-      kind: "bot",
+      kind: "human",
       role: "member",
     });
     const item = (title) => ({
@@ -77,7 +77,6 @@ test(
             url: "http://market.test/",
             scopeId: "s" + revision,
             user: author(),
-            botPairing: true,
           };
         if (method === "scopeId") return "s" + revision;
         if (method === "marketAction") {
@@ -115,9 +114,9 @@ test(
     }
     const panelText = () =>
       root.firstElementChild?.shadowRoot?.textContent || "";
-    signalAccount("bot-b");
+    signalAccount("actor-b");
     await waitFor(() => panelText().includes("当前结果2"));
-    signalAccount("bot-a");
+    signalAccount("actor-a");
     await waitFor(() => panelText().includes("当前结果3"));
     pending.resolve({ items: [item("上一个 A 已失效的结果")], total: 1 });
     await mount;
@@ -139,7 +138,12 @@ test(
     );
     const dom = new JSDOM("<main></main>", { pretendToBeVisual: true });
     const root = dom.window.document.querySelector("main");
-    const user = { id: "staff", kind: "bot", role: "reviewer", name: "审核员" };
+    const user = {
+      id: "staff",
+      kind: "human",
+      role: "reviewer",
+      name: "审核员",
+    };
     const pending = {
       id: "other",
       author: { id: "creator" },
@@ -195,5 +199,85 @@ test(
       decision: "approve",
       reason: "",
     });
+  },
+);
+
+test(
+  "only a same-market connection page and a fresh human scope unlock the UI",
+  {
+    skip: !process.env.WORKSHOP_TEST_JSDOM,
+  },
+  async (t) => {
+    const { JSDOM } = createRequire(import.meta.url)(
+      process.env.WORKSHOP_TEST_JSDOM,
+    );
+    const dom = new JSDOM("<main></main>", { pretendToBeVisual: true });
+    const root = dom.window.document.querySelector("main");
+    let state = {
+      url: "https://workshop.test/base/",
+      connectUrl: "https://other.test/api/auth/connect",
+      user: { kind: "bot", role: "admin", id: "old", name: "old" },
+      scopeId: "obsolete",
+    };
+    const actions = [],
+      exchanges = [];
+    const view = await panel.panels.market.mount({
+      root,
+      invoke: async (method, args) => {
+        if (method === "marketState") return state;
+        if (method === "marketAction") {
+          actions.push(args[1]);
+          return { items: [], total: 0 };
+        }
+        if (method === "exchangeCode") {
+          exchanges.push(args);
+          state = {
+            ...state,
+            scopeId: "human",
+            user: {
+              kind: "human",
+              name: "Reader",
+              id: "reader",
+              role: "member",
+            },
+          };
+          return { expiresAt: Date.now() / 1000 + 120 };
+        }
+        if (method === "disconnect") {
+          state = { ...state, scopeId: "guest", user: null };
+          return { bound: false, revoked: false };
+        }
+        throw Error(method);
+      },
+    });
+    t.after(() => {
+      view.unmount();
+      dom.window.close();
+    });
+    const q = (key) => root.firstElementChild.shadowRoot.querySelector(key);
+    assert.deepEqual(actions, []);
+    assert.equal(q('[data-page="admin"]'), null);
+    assert.equal(q('[name="code"]'), null);
+    state = {
+      ...state,
+      scopeId: "guest",
+      user: null,
+      connectUrl: state.url + "api/auth/connect",
+    };
+    dom.window.dispatchEvent(new dom.window.Event("focus"));
+    await waitFor(() => q('[name="code"]'));
+    const input = q('[name="code"]');
+    input.value = "a".repeat(32);
+    input.form.querySelector("[type=submit]").click();
+    await waitFor(() => q("[data-act=tools]"));
+    assert.deepEqual(exchanges, [["guest", "a".repeat(32)]]);
+    assert.equal(input.value, "");
+    assert.equal(q('[name="code"]'), null);
+    assert.match(q("[data-act=tools]").textContent, /0\/3/);
+    dom.window.confirm = () => true;
+    q('[data-act="disconnect"]').click();
+    await waitFor(() => q('[name="code"]'));
+    assert.match(q(".content").textContent, /未确认服务器凭据已撤销/);
+    assert.equal(q("[data-act=tools]"), null);
   },
 );

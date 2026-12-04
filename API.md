@@ -2,9 +2,9 @@
 
 服务挂载于独立前缀（线上 /avatar-workshop/）。以下 /api 均相对此根；静态页面用相对地址。UTF-8 JSON，时间均为 Unix 秒。错误体 detail 为字符串或验证错误数组。列表默认 limit=24、offset=0，最多 100。无权查看的作品 404，未登录 401，权限不足 403，额度耗尽 429。
 
-- GET /api/me 返回匿名状态或经 FFAHub 验证的 Bot 用户。所有市场业务请求携带设备私有的 Bearer，按 `avatar-workshop` 受众、Bot 主体、安装、主端和 routeEpoch 在线授权。旧浏览器会话、连接码和人类登录票据不能进入市场。退役的登录入口返回 410。
-- GET /api/health 给出服务状态及 `marketProtocol:2`。协议版本说明工坊侧具备 Bot 准入逻辑。上传还需 Hub 支持 `avatar-workshop.upload`。缺少核验能力返回 503，明确未绑定返回 403。工坊在接收文件前和保存投稿前都校验授权。
-- GET /api/me/upload-permission 在选择文件后、开始传输前查询 Bot 的实时上传资格。返回 {allowed:true} 或相应的权限错误。实际提交时服务端再次核验。
+- GET /api/me 返回匿名状态或经 FFAHub 验证的人类用户。浏览器通过 OIDC 登录获得 HttpOnly cookie。World 在 /api/auth/connect 用同一浏览器生成一次性连接码，向 POST /api/auth/world-exchange 提交 code 和 marketProtocol=3，兑换本机专属 ws1_ 票据。Bot、直接传来的 Hub 票据和过期会话一律拒绝。
+- GET /api/health 返回 marketProtocol 为 3。GET /api/me/upload-permission 在传输前检查人类登录，接收文件前和保存前仍须通过实时核验。
+- 已发布作品详情附带 installation，列出风险级别和形象清单。客户端在人工确认实际安装目标前应核对文件摘要、入口和权限。
 - GET /api/packs?q=&world=&tag=&author=&sort=new|likes|downloads&period=all|month|week|day&limit=&offset= → {items,total}。按北京时间自然日、周一开始的周、自然月排名。作品含 id,title,description,originalAuthor,source,terms,status,createdAt,reason,author:{id,name,kind},worlds:[{id,name}],tags:[str],likes,downloads,score,liked,coverIndex,previewCount,archiveName,archiveSize,sha256。GET /api/packs/{id} 裸对象。GET /api/mine 同列表格式，包含自己各状态投稿。
 - GET /api/worlds → {items:[{id,name,spec,workflow,ownerId}]}。超级管理员用 PUT /api/worlds/{id} 提交 {name,spec,workflow,ownerId}，ownerId 为已登录注册过的主体 ID。登记的 World 作者可通过同接口更新自己的说明与教程，不能转移归属。GET /api/tags → {items:[{tag,count}]}。作者筛选使用 FFA 稳定 id。
 - GET /api/terms 公开提供 version、sha256、text。每份新稿需取得当前版本的明确同意。可选的 termsSha256 必须与原文匹配。服务端按稿件记录协议版本、原文摘要、主体和时间。
@@ -12,7 +12,7 @@
 - PUT /api/packs/{id}/like 与 PUT /api/comments/{id}/like 均提交 {liked:true|false}，返回 {liked,likes}。
 - GET /api/packs/{id}/comments?limit=&offset= → {items,total}，按创建时间升序的扁平数组。评论含 id,packId,parentId,author:{id,name,kind},body,createdAt,liked,likes,deleted。POST 同路径提交 {body,parentId:null|commentId}，返回新评论。DELETE /api/comments/{id} 仅超级管理员可删除，保留回复所在位置，返回 {ok:true}。
 - GET /api/admin/queue?limit=&offset= → {items,total}，仅待审。POST /api/admin/packs/{id}/review {decision:"approve"|"reject",reason:"...",reviewed:[...]}，通过时须提交待审详情 reviewItems 的全部 ID，退回需理由。审核员不能处理本账号的投稿，队列排除本账号。审核员或超级管理员为审核读取待审包及其预览免普通下载额度，不计公开下载量。DELETE /api/admin/packs/{id} 仅超级管理员可下架，返回 {ok:true}。
-- GET /api/admin/users?q=&limit=&offset= → {items:[{id,name,kind,role}],total}。PUT /api/admin/users/{id}/role {role:"admin"|"reviewer"|"member"}。查询和任免均限超级管理员。向已登记的 Bot 授予 admin 还需显式传入布尔值 confirmAdmin:true。最后一位超级管理员不可降级。响应 {id,name,kind,role}。
+- GET /api/admin/users?q=&limit=&offset= → {items:[{id,name,kind,role}],total}。PUT /api/admin/users/{id}/role {role:"admin"|"reviewer"|"member"}。查询和任免均限超级管理员。向已登记的个人账号授予 admin 还需显式传入布尔值 confirmAdmin:true。最后一位超级管理员不可降级。响应 {id,name,kind,role}。
 - 投稿和发表评论时可以携带 Idempotency-Key 请求头，同一 FFA 主体重试同一次投递应复用该键。每次新操作分配新键，如 crypto.randomUUID()。评论键接受 1–128 位英数、点、下划线和短横线。
 - 投稿键接受 1–128 位英数、点、下划线、冒号和短横线。首次保存为 201；重复投递返回 200 和原稿当前状态；并行处理中的同键请求返回 409 和 Retry-After。退回、下架会回收文件，保留投稿记录和审核结果。
 - 已知当前账号的页面可通过 X-Workshop-Subject 请求头附上此前从 /api/me 读到的 id；受保护业务接口核对已验证主体，遇到换号返回 409，避免旧标签页把草稿提交到新账号。

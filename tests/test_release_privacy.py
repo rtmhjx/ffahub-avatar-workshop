@@ -48,12 +48,13 @@ def test_operator_secrets_absent_from_pages_errors_urls_and_logs(tmp_path,monkey
     canaries=[secrets.token_urlsafe(40),secrets.token_urlsafe(40)]
     monkeypatch.setenv("FFA_SERVICE_SECRET",canaries[0])
     monkeypatch.setenv("FFA_CLIENT_SECRET",canaries[1])
-    monkeypatch.setenv("FFA_CLIENT_ID","example-web")
+    monkeypatch.setenv("FFA_CLIENT_ID","avatar-workshop-web")
     monkeypatch.setenv("WORKSHOP_PUBLIC_URL","https://workshop.example/avatar-workshop")
     monkeypatch.setenv("WORKSHOP_DATA_DIR",str(tmp_path))
+    monkeypatch.setattr("server.auth._metadata",lambda:{"authorization_endpoint":"https://ffahub.net/oidc/auth"})
     with TestClient(app,follow_redirects=False) as http:
         paths=["/","/api/health","/api/me","/api/packs","/api/admin/queue",
-               "/api/auth/login","/api/auth/register","/api/auth/connect","/api/auth/callback",
+               "/api/auth/login","/api/auth/register","/api/auth/connect","/api/auth/callback","/api/auth/keepalive",
                "/server/auth.py","/.env","/workshop.sqlite3"]
         responses=[http.get(p) for p in paths]
         responses.append(http.post("/api/auth/world-exchange",json={"code":[canaries[0]]}))

@@ -1,0 +1,281 @@
+diff --git a/src/authorizations.mjs b/src/authorizations.mjs
+index 1bc546c..887392b 100644
+--- a/src/authorizations.mjs
++++ b/src/authorizations.mjs
+@@ -1,3 +1,4 @@
++import { checkWorkshopGrant } from './avatar-workshop-login.mjs';
+ import { importJWK, compactVerify } from 'jose';
+ import { uuid, token, digest, equal, text, seal, unseal, fail } from './security.mjs';
+ import { DAY } from './accounts.mjs';
+@@ -88,6 +89,7 @@ export class Authorizations {
+   }
+   validGrant(g, service) {
+     if (!g || g.audience !== service.id || g.status !== 'active' || g.expires <= this.clock()) fail('授权不可用', 403);
++    checkWorkshopGrant(this,service,g);
+     const p = this.accounts.active(g.owner);
+     if (p.epoch !== g.epoch) fail('授权已撤销', 403);
+     if (g.target) this.accounts.active(g.target, 'bot');
+@@ -106,6 +108,7 @@ export class Authorizations {
+   introspect(service, input) {
+     try {
+       const g = this.store.get('grants', digest(input.token));
++      if (service.id==='avatar-workshop' && service.workshopLoginSession===true && !g?.avatarGrant) return { active:false };
+       if (g) { this.validGrant(g, service); return { active: true, ...this.describe(g) }; }
+       const i = this.installation(input.token); if (i.audience !== service.id) return { active: false }; const b = this.accounts.active(i.owner, 'bot');
+       return { active: true, issuer: this.issuer, subject: i.owner, principalType: 'bot', audience: i.audience, authorizationId: i.id, installationId: i.installationId, deviceId: i.deviceId, role: 'connector', scope: i.scope, botId: i.owner, routeEpoch: b.routeEpoch ?? 0, isPrimary: b.primaryInstallation === i.id, expiresAt: i.expires };
+diff --git a/src/avatar-workshop-login.mjs b/src/avatar-workshop-login.mjs
+new file mode 100644
+index 0000000..9e77b0d
+--- /dev/null
++++ b/src/avatar-workshop-login.mjs
+@@ -0,0 +1,92 @@
++import { digest, fail, seal, text } from './security.mjs';
++
++const audience = 'avatar-workshop';
++const client = 'avatar-workshop-web';
++const lifetime = 12 * 60 * 60 * 1000;
++const allowed = new Set(['/v1/avatar-workshop/login-session', '/v1/avatar-workshop/logout-session',
++  '/v1/authorize-operation', '/v1/introspect']);
++
++function enabled(config, service) {
++  return service.id === audience && service.secret && service.workshopLoginSession === true &&
++    config.clients.some(c => c.client_id === client && c.service === audience && c.client_secret &&
++      c.token_endpoint_auth_method === 'client_secret_basic');
++}
++
++// Only change the existing service's backchannel when its owner opts in.
++export function checkWorkshopRequest({config}, service, method, path, input) {
++  if (!path.startsWith('/v1/avatar-workshop/') &&
++      !(service.id === audience && service.workshopLoginSession === true)) return;
++  if (!enabled(config,service) || method !== 'POST' || !allowed.has(path) ||
++      (path === '/v1/authorize-operation' && input.action !== 'account.login'))
++    fail('工坊个人登录未启用或操作未获授权',403);
++}
++
++function currentEpoch(store, subject) {
++  return store.get('serviceAccess',subject + ':' + audience)?.epoch ?? 0;
++}
++
++// Resolve the original provider grant on every use, including receipt replay.
++// Revoking the OIDC grant, disabling this feature, or changing either epoch
++// must never leave a live workshop session.
++export function checkWorkshopGrant({store,clock}, service, g) {
++  if (!g.avatarGrant) return;
++  if (service.id !== audience || !service.secret || service.workshopLoginSession !== true ||
++      g.scope !== 'login' || g.principalType !== 'human' || g.target ||
++      g.serviceEpoch !== currentEpoch(store,g.owner)) fail('工坊登录授权已失效',403);
++  const live = store.stmt("SELECT 1 FROM oidc WHERE model='Grant' AND id=? AND expires>? " +
++    "AND json_extract(payload,'$.accountId')=? AND json_extract(payload,'$.clientId')=? " +
++    "AND json_extract(payload,'$.ffaEpoch')=?").get(g.avatarGrant,Math.floor(clock()/1000),g.owner,client,g.epoch);
++  if (!live) fail('工坊原始登录已失效',403);
++}
++
++export async function workshopLogin(context, service, input) {
++  const {provider,accounts,authz,config,clock,store} = context;
++  if (!enabled(config,service) || typeof input.token !== 'string' || !input.token || input.token.length > 1024)
++    fail('需要有效的工坊登录授权',403);
++  const access = await provider.AccessToken.find(input.token);
++  if (!access || access.isExpired || access.clientId !== client || !access.grantId ||
++      !access.accountId || !access.scopes.has('openid') || access.extra?.principal_type !== 'human')
++    fail('需要工坊个人登录授权',403);
++  const grant = await provider.Grant.find(access.grantId);
++  if (!grant || grant.isExpired || grant.clientId !== client || grant.accountId !== access.accountId)
++    fail('工坊原始登录已失效',403);
++  const key = digest(input.token);
++  const operationId = 'workshop:' + text(input.operationId,80);
++  return store.tx(() => {
++    const person = accounts.active(access.accountId,'human');
++    if (person.epoch !== access.extra.ffa_epoch || clock() >= access.exp * 1000 ||
++        access.extra.ffa_workshop_epoch !== currentEpoch(store,person.id) ||
++        !store.stmt("SELECT 1 FROM oidc WHERE model='AccessToken' AND id=? AND grant_id=?").get(access.jti,access.grantId))
++      fail('工坊登录授权已失效',403);
++    const used = store.get('workshopLoginUses',key);
++    if (used) {
++      if (used.operationId !== operationId) fail('此登录授权已兑换',409);
++      const receipt = authz.receipt(service,operationId);
++      if (receipt.authorizationId !== used.authorizationId || receipt.subject !== person.id)
++        fail('登录回执不匹配',403);
++      return receipt;
++    }
++    const proof = authz.createProof(person.id,{service:audience,scope:'login'});
++    const result = authz.exchange(service,{proof:proof.proof,operationId});
++    const tokenId = digest(result.accessToken);
++    result.expiresAt = Math.min(clock()+lifetime,grant.exp*1000,result.expiresAt);
++    if (!Number.isSafeInteger(result.expiresAt) || result.expiresAt <= clock()) fail('登录已过期',403);
++    const session = {...store.get('grants',tokenId),avatarGrant:access.grantId,expires:result.expiresAt};
++    authz.validGrant(session,service);
++    store.put('grants',tokenId,session);
++    const receiptId = service.id+':'+operationId;
++    store.put('receipts',receiptId,{...store.get('receipts',receiptId),sealed:seal(authz.secret,result)});
++    store.put('workshopLoginUses',key,{operationId,authorizationId:result.authorizationId,expires:access.exp*1000});
++    store.audit(clock(),person.id,'workshop.login_session',service.id,{authorizationId:result.authorizationId});
++    return result;
++  });
++}
++
++export function workshopLogout({store,config}, service, token) {
++  if (!enabled(config,service) || typeof token !== 'string' || token.length > 1024)
++    fail('需要工坊服务授权',403);
++  const id = digest(token), g = store.get('grants',id);
++  if (g?.avatarGrant && g.audience === audience && g.principalType === 'human' &&
++      g.scope === 'login' && g.status === 'active') store.put('grants',id,{...g,status:'revoked'});
++  return {signedOut:true};
++}
+diff --git a/src/hub.mjs b/src/hub.mjs
+index 485e158..2edfead 100644
+--- a/src/hub.mjs
++++ b/src/hub.mjs
+@@ -106,7 +106,7 @@ export class Hub extends MemberGovernance {
+         // Acting access ends when the unbanned primary explicitly resumes in Hub.
+         if (p?.status === 'active' && p.unbannedAt && p.lastActive >= p.unbannedAt) this.store.put('principals', b.id, { ...b, actingPrimary: null });
+       }
+-      this.store.stmt("DELETE FROM objects WHERE collection IN ('rates','sessions','loginTickets','emailCodes','pairings','receipts','bloomLoginUses') AND expires>0 AND expires<?").run(now - DAY);
++      this.store.stmt("DELETE FROM objects WHERE collection IN ('rates','sessions','loginTickets','emailCodes','pairings','receipts','bloomLoginUses','workshopLoginUses') AND expires>0 AND expires<?").run(now - DAY);
+       this.store.stmt("DELETE FROM objects WHERE collection IN ('hostLogin','hostLoginChallenges','hostServiceDeny','hostServiceSelection') AND expires>0 AND expires<?").run(now - DAY);
+       this.store.stmt("DELETE FROM objects WHERE collection='grants' AND expires>0 AND expires<? AND json_extract(data,'$.hostLoginId') IS NOT NULL").run(now - DAY);
+       this.store.stmt('DELETE FROM oidc WHERE expires>0 AND expires<?').run(Math.floor(now / 1000) - DAY / 1000);
+diff --git a/src/oidc.mjs b/src/oidc.mjs
+index 068545b..5de3988 100644
+--- a/src/oidc.mjs
++++ b/src/oidc.mjs
+@@ -32,7 +32,10 @@ export function makeProvider(store, accounts, config) {
+       let p; try { p = accounts.active(id, 'human'); } catch { return undefined; }
+       return { accountId: p.id, claims: async () => ({ sub: p.id, name: p.nickname, principal_type: 'human', email: p.email, email_verified: Boolean(p.emailVerified) }) };
+     },
+-    extraTokenClaims: async (_ctx, token) => ({ principal_type: 'human', ffa_epoch: store.get('principals', token.accountId)?.epoch }),
++    extraTokenClaims: async (_ctx, token) => ({ principal_type: 'human', ffa_epoch: store.get('principals', token.accountId)?.epoch,
++      ...(token.clientId==='avatar-workshop-web' && config.services?.some(s=>s.id==='avatar-workshop' && s.workshopLoginSession===true)
++        ? {ffa_workshop_epoch:store.get('serviceAccess',token.accountId+':avatar-workshop')?.epoch ?? 0} : {}),
++    }),
+     renderError: async (ctx, out) => { ctx.type = 'application/json'; ctx.body = { error: out.error, message: '授权请求失败，请回到发起服务重新登录。' }; },
+   });
+   provider.proxy = !config.development;
+diff --git a/src/server.mjs b/src/server.mjs
+index e1808d1..1197f99 100644
+--- a/src/server.mjs
++++ b/src/server.mjs
+@@ -4,6 +4,7 @@ import { ProjectTeams } from './project-teams.mjs';
+ import { projectAccess, hasScope } from './project-access.mjs';
+ import {bloomClaimTargets,completeBloomLink} from './bloom-claims.mjs';
+ import { projectChannelState, linkProjectChannel, browserMarketAuthorization } from './project-channel.mjs';
++import { checkWorkshopRequest, workshopLogin, workshopLogout } from './avatar-workshop-login.mjs';
+ import { bloomService, bloomOidcIdentity, bloomLoginSession, endBloomLogin, bloomObservable, restrictBloomBackchannel } from './bloom-login.mjs';
+ import { issueContentTicket, consumeContentTicket } from './content.mjs';
+ import { figureMaintainers, figureProject, figureTicket, setFigureMaintainer } from './figure-workshop.mjs';
+@@ -347,6 +348,7 @@ export async function createApp(config, { store = new Store(config.database), cl
+         const service = authz.serviceAuth(req.headers.authorization); accounts.rate('service:' + service.id, 30000, 60000);
+         restrictBloomBackchannel(service, req.method, path);
+         const input = req.method === 'POST' ? await body(req) : Object.fromEntries(requestUrl.searchParams); let result;
++        checkWorkshopRequest(bloomContext,service,req.method,path,input);
+         const marketAction = path.startsWith('/v1/market/') ? path.slice('/v1/market/'.length) : '';
+         if (req.method === 'POST' && ['search', 'tags', 'item', 'download'].includes(marketAction)) {
+           const human = starpostMarketSubject({ store, accounts, secret, service, input, now: clock() });
+@@ -362,6 +364,8 @@ export async function createApp(config, { store = new Store(config.database), cl
+           result = authz.introspect(service, input);
+           if (!result.active && req.method === 'POST' && service.id === bloomService) result = await bloomOidcIdentity(bloomContext, service, input.token);
+         }
++        else if (req.method === 'POST' && path === '/v1/avatar-workshop/login-session') result = await workshopLogin(bloomContext,service,input);
++        else if (req.method === 'POST' && path === '/v1/avatar-workshop/logout-session') result = workshopLogout(bloomContext,service,input.token);
+         else if (req.method === 'POST' && path === '/v1/bloom/login-session') result = await bloomLoginSession(bloomContext, service, input);
+         else if (req.method === 'POST' && path === '/v1/bloom/claim-targets') result = bloomClaimTargets(bloomContext,service,input);
+         else if (req.method === 'POST' && path === '/v1/bloom/complete-link') result = completeBloomLink(bloomContext,service,input);
+diff --git a/tests/avatar-workshop-login.test.mjs b/tests/avatar-workshop-login.test.mjs
+new file mode 100644
+index 0000000..75e9ceb
+--- /dev/null
++++ b/tests/avatar-workshop-login.test.mjs
+@@ -0,0 +1,94 @@
++import net from 'node:net';
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {randomBytes,randomUUID} from 'node:crypto';
++import {generateKeyPair,exportJWK} from 'jose';
++import {Store} from '../src/store.mjs';
++import {createApp} from '../src/server.mjs';
++
++test('optional workshop login is human, audience scoped, single-use and revocable', async t => {
++  const secret=()=>randomBytes(32).toString('base64url');
++  const service={id:'avatar-workshop',secret:secret()};
++  const other={id:'other',secret:secret()};
++  const {privateKey}=await generateKeyPair('RS256',{extractable:true});
++  const jwks={keys:[{...await exportJWK(privateKey),kid:'test',use:'sig',alg:'RS256'}]};
++  const clients=[service,other].map(s=>({
++    client_id:s.id+'-web',client_secret:secret(),service:s.id,token_endpoint_auth_method:'client_secret_basic',
++    grant_types:['authorization_code'],response_types:['code'],redirect_uris:['https://example.test/callback']
++  }));
++  const listener=net.createServer();
++  await new Promise(ok=>listener.listen(0,'127.0.0.1',ok));
++  const port=listener.address().port;
++  await new Promise(ok=>listener.close(ok));
++  const app=await createApp({port,issuer:'http://127.0.0.1:'+port,secret:secret(),cookieKeys:[secret()],
++    development:true,services:[service,other],clients,jwks},{store:new Store(),sendMail:async()=>{}});
++  await new Promise(ok=>app.server.listen(port,'127.0.0.1',ok));
++  t.after(()=>app.close());
++  const {provider,accounts,store,authz}=app;
++  const person=accounts.createHuman('example@example.test','Sample',null);
++  async function oidc(clientId=clients[0].client_id,scope='openid profile') {
++    const accountId=person.id;
++    const grant=new provider.Grant({accountId,clientId});
++    grant.addOIDCScope(scope);
++    const grantId=await grant.save();
++    const token=await new provider.AccessToken({accountId,grantId,scope,client:await provider.Client.find(clientId)}).save();
++    return {token,operationId:randomUUID()};
++  }
++  async function post(path,data,target=service) {
++    const auth=Buffer.from(target.id+':'+target.secret).toString('base64');
++    const r=await fetch('http://127.0.0.1:'+app.server.address().port+'/v1/'+path,{
++      method:'POST',headers:{authorization:'Basic '+auth,'content-type':'application/json'},body:JSON.stringify(data)
++    });
++    return {status:r.status,...await r.json()};
++  }
++  const login=(body,as)=>post('avatar-workshop/login-session',body,as);
++  const logout=token=>post('avatar-workshop/logout-session',{token});
++  const allowed=async(token,s)=> (await post('authorize-operation',{action:'account.login',token},s)).result.allowed;
++  const previous=await oidc();
++  assert.equal((await login(previous)).status,403);
++  service.workshopLoginSession=true;
++  assert.equal((await login(previous)).status,403);
++  const input=await oidc();
++  assert.equal((await login(input,other)).status,403);
++  assert.equal((await login(await oidc(clients[1].client_id))).status,403);
++  assert.equal((await login(await oidc(undefined,'profile'))).status,403);
++  clients[0].service=other.id;
++  assert.equal((await login(input)).status,403);
++  clients[0].service=service.id;
++  const ok=await login(input);
++  assert.equal(ok.status,200,ok.error?.message);
++  const {accessToken:session,expiresAt}=ok.result;
++  assert.ok(expiresAt<=Date.now()+43200000);
++  assert.equal(ok.result.subject,person.id);
++  assert.equal(ok.result.principalType,'human');
++  assert.equal(ok.result.scope,'login');
++  assert.equal(ok.result.botId,null);
++  assert.deepEqual((await login(input)).result,ok.result);
++  assert.equal((await login({...input,operationId:randomUUID()})).status,409);
++  assert.equal((await login({token:session,operationId:randomUUID()})).status,403);
++  assert.equal(await allowed(session),true);
++  assert.equal(await allowed(session,other),false);
++  assert.equal((await post('authorize-operation',{token:session,action:'bot.execute'})).status,403);
++  assert.equal((await post('links',{subject:person.id})).status,403);
++  assert.equal((await logout(session)).status,200);
++  assert.equal(await allowed(session),false);
++  assert.equal((await login(input)).status,403);
++  const fresh=async()=> (await login(await oidc())).result.accessToken;
++  const disabled=await fresh();
++  service.workshopLoginSession=false;
++  assert.equal(await allowed(disabled),false);
++  service.workshopLoginSession=true;
++  const unclaimed=await oidc();
++  const bumped=await fresh();
++  store.put('serviceAccess',person.id+':'+service.id,{epoch:1});
++  assert.equal(await allowed(bumped),false);
++  assert.equal((await login(unclaimed)).status,403);
++  const removed=await fresh();
++  store.stmt("DELETE FROM oidc WHERE model='Grant'").run();
++  assert.equal(await allowed(removed),false);
++  const changed=await fresh();
++  store.put('principals',person.id,{...person,epoch:person.epoch+1});
++  assert.equal(await allowed(changed),false);
++  const oldGrant=authz.exchange(service,{proof:authz.createProof(person.id,{service:service.id,scope:'login'}).proof,operationId:randomUUID()});
++  assert.equal(await allowed(oldGrant.accessToken),false);
++});

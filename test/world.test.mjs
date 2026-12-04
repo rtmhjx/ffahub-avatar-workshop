@@ -11,7 +11,9 @@ import { setTimeout } from 'node:timers/promises';
 import yazl from 'yazl';
 import workshop, {marketUrl,marketFolders,termsVersion} from '../world/index.mjs';
 import {install,submission} from '../world/files.mjs';
-import {botPairing} from '../world/pairing.mjs';
+const human = id => 'ws1_'+id.padEnd(43,'_');
+const all = {browse:true,install:true,submit:true};
+const none = {browse:false,install:false,submit:false};
 
 const pack = {manifest:2,api:2,id:'test-avatar',name:{zh:'测试形象'},about:{zh:'用于安装回读'},entry:'figure.js',export:'draw',vocab:[]};
 const moduleSource = 'export function draw() { return {}; }';
@@ -56,35 +58,36 @@ test('ZIP installs once across concurrent calls, preserves existing contents and
 });
 
 test('does not forward bearer on redirects', async t => {
-  let leaks = 0;
+  let leaks = 0, sent=0;
   async function server(handler) {
     const s=createServer(handler);s.listen(0,'127.0.0.1');await once(s,'listening');
     t.after(() => s.close());return 'http://127.0.0.1:'+s.address().port+'/';
   }
   const sink=await server((_q,r) => {leaks++;r.end();});
-  const url=await server((_q,r) => {r.writeHead(302,{location:sink});r.end();});
-  const w=workshop.create({cfg:{...workshop.defaults(),marketUrl:url},secret:()=>'fixture-token'});
+  const url=await server((_q,r) => {sent++;r.writeHead(302,{location:sink});r.end();});
+  const w=workshop.create({cfg:{...workshop.defaults(),marketUrl:url},secret:()=>human('account-A')});
   await assert.rejects(w.tools()[0].handler({action:'tags'}));
-  assert.equal(leaks,0);
+  assert.equal((await w.webUi().invoke('market','marketState')).user,null);
+  assert.equal(sent,1);assert.equal(leaks,0);
 });
 
-test('does not request any human host login or expose a human credential binding method',async () => {
+test('does not request a host login or accept a bot grant',async () => {
   let delegated=0;
-  const world=workshop.create({cfg:workshop.defaults(),secret:()=>'',hostServices:{get:()=>{delegated++;throw Error('forbidden');}}});
+  const world=workshop.create({cfg:workshop.defaults(),secret:()=>'A'.repeat(43),hostServices:{get:()=>{delegated++;throw Error('forbidden');}}});
   const invoke=(method,args=[])=>world.webUi().invoke('market',method,args);
   const st=await invoke('marketState');
-  assert.equal(st.user,null);assert.equal(st.hostLogin,false);assert.equal(st.interactive,false);
+  assert.equal(st.user,null);assert.deepEqual(st.toolAccess,none);
   assert.deepEqual(world.webUi().links,[]);
-  for(const method of ['hostBegin','hostSelect','bindToken','exchangeCode'])await assert.rejects(invoke(method,[st.scopeId]));
-  await assert.rejects(world.tools()[0].handler({action:'tags'}),/FFAHub Bot/);
+  for(const method of ['hostBegin','hostSelect','bindToken','exchangeCode','botBegin','botComplete'])await assert.rejects(invoke(method,[st.scopeId]));
+  await assert.rejects(world.tools()[0].handler({action:'tags'}),/未授权/);
   assert.equal(delegated,0);
 });
 
 test('A→B→A cuts off delayed catalog and image results and renews the panel scope',async t => {
   const waiting=[];
-  let reached,token='account-A-token';
+  let reached,token=human('A');
   const s=createServer((q,r)=>{
-    if(q.url.endsWith('/me'))return r.end(JSON.stringify({user:{id:q.headers.authorization.slice(7),kind:'bot'}}));
+    if(q.url.endsWith('/me'))return r.end(JSON.stringify({user:{id:q.headers.authorization.slice(7),kind:'human'}}));
     waiting.push(r);if(waiting.length===2)reached();
   });
   s.listen(0,'127.0.0.1');await once(s,'listening');t.after(()=>{s.closeAllConnections();s.close();});
@@ -92,36 +95,71 @@ test('A→B→A cuts off delayed catalog and image results and renews the panel 
   const world=workshop.create({cfg:{...workshop.defaults(),marketUrl:url},dataDir:tmpdir(),secret:()=>token});
   const invoke=(method,args=[])=>world.webUi().invoke('market',method,args);
   const firstScope=(await invoke('marketState')).scopeId,ready=new Promise(resolve=>{reached=resolve;});
+  await invoke('setToolAccess',[firstScope,{...none,browse:true}]);
   const late=Promise.allSettled([invoke('marketAction',[firstScope,'list']),invoke('preview',[firstScope,'one',0])]);
   await ready;
-  token='account-B-token';await invoke('marketState');token='account-A-token';await invoke('marketState');
+  token=human('B');await invoke('marketState');token=human('A');await invoke('marketState');
   for(const r of waiting)r.end('old A');
   assert.ok((await late).every(item=>item.status==='rejected'));
   assert.notEqual((await invoke('marketState')).scopeId,firstScope);
+  assert.deepEqual((await invoke('marketState')).toolAccess,none);
   await assert.rejects(invoke('marketAction',[firstScope,'list']),/已变更/);
 });
 
-test('FFA Hub validates World Ed25519 signature, pairing, primary selection and scoped token', {skip:!process.env.FFA_HUB_SOURCE}, async t => {
-  const {fixture}=await import(pathToFileURL(join(process.env.FFA_HUB_SOURCE,'tests','helpers.mjs')));
-  const f=fixture();t.after(()=>f.store.close());
-  const service={id:'avatar-workshop',name:'Workshop'};f.services.push(service);f.authz.issuer='https://ffahub.net';
-  const owner=f.human('test'),bot=f.hub.createBot('Workshop bot',owner.id).bot.id;
-  const pairing=botPairing((path,body) => {
-    if (path==='') return f.authz.startPairing(body,'loopback');
-    if (path==='/prove') return f.authz.provePairing(body);
-    return f.authz.pollPairing(body);
+test('exchange is panel-only, rejects bots, and invalidates delegation on switch or disconnect',async t=>{
+  const tokens=new Map();
+  const expiresAt=Math.floor(Date.now()/1000)+120;
+  const svc=createServer(async (q,r)=>{
+    const reply=data=>r.end(JSON.stringify(data));
+    if(q.url.endsWith('/world-exchange')){
+      const {code}=JSON.parse(Buffer.concat(await Array.fromAsync(q)));
+      const id=code[0],token=human(id);
+      tokens.set(token,{id,kind:id==='B'?'bot':'human'});
+      return reply({token,expiresAt});
+    }
+    const token=q.headers.authorization.slice(7);
+    if(q.url.endsWith('/world-revoke'))return reply({revoked:tokens.delete(token)});
+    if(!tokens.has(token)){r.statusCode=401;return reply({});}
+    if(q.url.endsWith('/me'))return reply({user:tokens.get(token)});
+    assert.equal(q.url,'/prefix/api/tags');return reply(['example']);
   });
-  const flow=await pairing.begin();
-  assert.deepEqual(await pairing.begin(),flow);
-  const pairingId=new URL(flow.url).searchParams.get('pair');
-  assert.equal(f.authz.pairingView(pairingId).proved,true);
-  await assert.rejects(pairing.complete(()=>{}),/等待/);
-  f.authz.approvePairing(owner.id,{pairingId,shortCode:flow.code,bot});
-  f.authz.setPrimary(owner.id,bot,service.id+':'+flow.installationId,0);
-  await pairing.complete(token=>{
-    const grant=f.authz.introspect(service,{token});
-    assert.equal(grant.subject,bot);assert.equal(grant.isPrimary,true);
-  });
+  svc.listen(0,'127.0.0.1');await once(svc,'listening');t.after(()=>{svc.closeAllConnections();svc.close();});
+  const url='http://127.0.0.1:'+svc.address().port+'/prefix/';
+  const secrets=new Map(),cfg={...workshop.defaults(),marketUrl:url,installEnabled:true,submitEnabled:true};
+  const w=workshop.create({cfg,dataDir:tmpdir(),secret:k=>secrets.get(k),storeSecret:(k,v)=>secrets.set(k,v)});
+  const state=()=>w.webUi().invoke('market','marketState');
+  const invoke=async(m,...args)=>w.webUi().invoke('market',m,[(await state()).scopeId,...args]);
+  assert.equal((await state()).connectUrl,url+'api/auth/connect');
+  const connect=id=>invoke('exchangeCode',id.repeat(32));
+  await assert.rejects(connect('B'),/个人账号/);
+  assert.equal(tokens.size,0);assert.equal(secrets.size,0);
+  assert.deepEqual(await connect('A'),{expiresAt});
+  assert.ok(!JSON.stringify(await state()).includes(human('A')));
+  const [browse,install,submit]=w.tools().map(t=>t.handler);
+  await assert.rejects(browse({action:'tags',toolAccess:all}),/未授权/);
+  await invoke('setToolAccess',{...none,browse:true});
+  assert.match(await browse({action:'tags'}),/example/);
+  await assert.rejects(install({packId:'x',world:'desktop-pet'}),/未授权/);
+  await assert.rejects(submit({folder:'x'}),/未授权/);
+  for(const action of ['review','setRole','draftSubmit','setToolAccess'])await assert.rejects(browse({action}),/未知/);
+  await connect('C');
+  assert.equal(tokens.has(human('A')),false);
+  assert.deepEqual((await state()).toolAccess,none);
+  await invoke('setToolAccess',all);
+  tokens.delete(human('C'));
+  await assert.rejects(browse({action:'tags'}),/失效/);
+  await assert.rejects(browse({action:'tags'}),/未授权/);
+  await connect('D');
+  await invoke('setToolAccess',all);
+  const oldScope=(await state()).scopeId;
+  tokens.delete(human('D'));
+  const expired=await state();
+  assert.equal(expired.user,null);assert.notEqual(expired.scopeId,oldScope);
+  assert.deepEqual(expired.toolAccess,none);
+  await connect('E');
+  assert.deepEqual(await invoke('disconnect'),{bound:false,revoked:true});
+  assert.equal(tokens.size,0);
+  assert.deepEqual((await state()).toolAccess,none);
 });
 
 test('real workshop HTTP, review, preview blob, panel, installation and desktop scan', {
@@ -133,8 +171,9 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
     'from server import auth',
     'from server.app import app',
     'from fastapi import FastAPI',
-    'subjects={"Bearer fixture-bot":{"id":"test-bot","kind":"bot","name":"Tester"},"Bearer fixture-admin":{"id":"test-admin","kind":"bot","name":"Reviewer"}}',
-    'subjects["Bearer fixture-second"]={"id":"test-second","kind":"bot","name":"Second"}',
+    'subjects={"Bearer fixture-maker":{"id":"test-maker","kind":"human","name":"Tester"},"Bearer fixture-admin":{"id":"test-admin","kind":"human","name":"Reviewer"}}',
+    'subjects["Bearer fixture-second"]={"id":"test-second","kind":"human","name":"Second"}',
+    'subjects={"Bearer ws1_"+key[7:].ljust(43,"_"):v for key,v in subjects.items()}',
     'from server import sandbox,scan_worker',
     'if os.name=="nt": sandbox.run=__import__("runpy").run_path("tests/parser_fixture.py")["run"]',
     'original=auth.principal',
@@ -143,7 +182,7 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
     'outer=FastAPI();outer.mount("/workshop",app);outer.mount("/other-market",app)',
     's=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1],flush=True)',
     'uvicorn.Server(uvicorn.Config(outer,log_level="error")).run(sockets=[s])'
-  ].join('\n')],{env:{...process.env,WORKSHOP_DATA_DIR:join(dir,'server'),WORKSHOP_BOOTSTRAP_BOT_SUBJECT:'test-admin'},
+  ].join('\n')],{env:{...process.env,WORKSHOP_DATA_DIR:join(dir,'server'),WORKSHOP_BOOTSTRAP_SUBJECT:'test-admin'},
     stdio:['ignore','pipe','inherit'],windowsHide:true});
   t.after(async () => {if (server.exitCode===null && !server.signalCode) {server.kill();await once(server,'exit');}});
   const [line]=await Promise.race([once(server.stdout,'data'),once(server,'exit').then(() => {throw Error('FastAPI fixture failed');})]);
@@ -153,17 +192,18 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
     await setTimeout(50);
   }
   const cfg={...workshop.defaults(),marketUrl:url,installEnabled:true,submitEnabled:true,outboxDir:join(dir,'outbox')};
-  let token='fixture-bot';
+  let token=human('fixture-maker');
   const world=workshop.create({cfg,dataDir:dir,secret:()=>token,storeSecret:(_k,v)=>{token=v;}});
   const invoke=(method,args=[]) => world.webUi().invoke('market',method,args);
   const state=()=>invoke('marketState');
   const scoped=async(method,...args)=>invoke(method,[(await state()).scopeId,...args]);
   const action=(name,data)=>scoped('marketAction',name,data);
-  const as=async(t)=>{token=t;return state();};
-  assert.equal((await state()).user.id,'test-bot');
+  const as=async(t)=>{token=human(t);await scoped('setToolAccess',all);return state();};
+  await as('fixture-maker');
+  assert.equal((await state()).user.id,'test-maker');
   assert.equal((await action('list')).total,0);
   const tools=Object.fromEntries(world.tools().map(tool=>[tool.name,tool.handler]));
-  const stage=join(cfg.outboxDir,...marketFolders(url),'test-bot','my-avatar');
+  const stage=join(cfg.outboxDir,...marketFolders(url),'test-maker','my-avatar');
   await mkdir(join(stage,'payload'),{recursive:true});
   await mkdir(join(stage,'previews'));
   await writeFile(join(stage,'payload','figure.json'),JSON.stringify(pack));
@@ -219,20 +259,20 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   await as('fixture-admin');
   assert.equal((await drafts()).length,0);
   await assert.rejects(confirm(beforeSwitch),/失效/);
-  await as('fixture-bot');
+  await as('fixture-maker');
   await assert.rejects(confirm(beforeSwitch),/失效/);
   for (const action of ['read','preview','comments']) await assert.rejects(tools.workshop_browse({action,packId}),/尚未发布/);
   await as('fixture-admin');
   await assert.rejects(tools.workshop_submit({folder:'my-avatar'}),/ENOENT/);
-  await as('fixture-bot');
+  await as('fixture-maker');
   // Same FFA account on another market at the same origin must not find this folder.
   const otherUrl=new URL('../other-market/',url).href;
   cfg.marketUrl=otherUrl;
-  await as('fixture-bot');
+  await as('fixture-maker');
   await assert.rejects(tools.workshop_submit({folder:'my-avatar'}),/ENOENT/);
-  assert.equal((await state()).outbox,join(cfg.outboxDir,...marketFolders(otherUrl),'test-bot'));
-  cfg.marketUrl=url;
-  assert.equal((await state()).outbox,join(cfg.outboxDir,...marketFolders(url),'test-bot'));
+  assert.equal((await state()).outbox,join(cfg.outboxDir,...marketFolders(otherUrl),'test-maker'));
+  cfg.marketUrl=url;await as('fixture-maker');
+  assert.equal((await state()).outbox,join(cfg.outboxDir,...marketFolders(url),'test-maker'));
   assert.equal((await action('list')).total,0);
   await assert.rejects(tools.workshop_install({packId,world:'desktop-pet'}),/尚未获准/);
   await as('fixture-admin');
@@ -253,7 +293,7 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   await as('fixture-second');
   const review=await action('review',approval);
   assert.equal(review.status,'approved');
-  await as('fixture-bot');
+  await as('fixture-maker');
   assert.equal((await action('list',{q:'测试',limit:8})).items[0].id,packId);
   assert.equal((await action('likePack',{id:packId,liked:true})).likes,1);
   const comment=await action('comment',{id:packId,body:'test',parentId:null,key:'test-comment'});
@@ -264,19 +304,19 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   await assert.rejects(action('deleteComment',{id:comment.id}),/403/);
   await as('fixture-admin');
   assert.equal((await action('deleteComment',{id:comment.id})).ok,true);
-  assert.equal((await action('users',{q:'test-bot'})).total,1);
-  assert.equal((await action('setRole',{id:'test-bot',role:'reviewer'})).role,'reviewer');
-  await as('fixture-bot');
+  assert.equal((await action('users',{q:'test-maker'})).total,1);
+  assert.equal((await action('setRole',{id:'test-maker',role:'reviewer'})).role,'reviewer');
+  await as('fixture-maker');
   assert.ok(Array.isArray((await action('queue')).items));
   await assert.rejects(action('users'),/403/);
-  await assert.rejects(action('setRole',{id:'test-bot',role:'admin',confirmAdmin:true}),/403/);
+  await assert.rejects(action('setRole',{id:'test-maker',role:'admin',confirmAdmin:true}),/403/);
   await assert.rejects(action('removePack',{id:packId}),/403/);
   await as('fixture-admin');
-  await assert.rejects(action('setRole',{id:'test-bot',role:'admin'}),/单独确认/);
-  assert.equal((await action('setRole',{id:'test-bot',role:'admin',confirmAdmin:true})).role,'admin');
-  assert.equal((await action('setRole',{id:'test-bot',role:'member'})).role,'member');
-  assert.equal((await action('saveWorld',{id:'my.avatar',name:'My avatar',spec:'Format',workflow:'Create',ownerId:'test-bot'})).ownerId,'test-bot');
-  await as('fixture-bot');
+  await assert.rejects(action('setRole',{id:'test-maker',role:'admin'}),/单独确认/);
+  assert.equal((await action('setRole',{id:'test-maker',role:'admin',confirmAdmin:true})).role,'admin');
+  assert.equal((await action('setRole',{id:'test-maker',role:'member'})).role,'member');
+  assert.equal((await action('saveWorld',{id:'my.avatar',name:'My avatar',spec:'Format',workflow:'Create',ownerId:'test-maker'})).ownerId,'test-maker');
+  await as('fixture-maker');
   assert.equal((await action('saveWorld',{id:'my.avatar',name:'New name',spec:'Format',workflow:'Create'})).name,'New name');
   assert.ok((await action('worlds')).items.some(w=>w.id==='my.avatar'));
   assert.ok((await action('tags')).items.some(v=>v.tag==='示例'));
@@ -287,7 +327,12 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   assert.equal(image.blobs[0].bytes.toString('ascii',8,12),'WEBP');
   assert.equal((await scoped('preview',packId,0)).$binary.base64,image.blobs[0].bytes.toString('base64'));
   const receipt=await tools.workshop_install({packId,world:'desktop-pet'});
-  assert.ok(receipt.includes(pack.id));
+  assert.equal(JSON.parse(receipt).status,'awaiting_confirmation');
+  const [request]=(await scoped('installList')).items;
+  assert.equal(request.figureId,pack.id);
+  await assert.rejects(scoped('installApprove',request.requestId,{sha256:request.sha256}),/亲自确认/);
+  const installed=await scoped('installApprove',request.requestId,{sha256:request.sha256,permissionsAccepted:true});
+  assert.equal(installed.installed,true);
   assert.deepEqual(JSON.parse(await readFile(join(dir,'figures',pack.id,'figure.json'))),pack);
   // The native submit path only accesses explicit File selections split into IPC chunks.
   const raw=await zip(files), key='native-intent-1';
@@ -311,7 +356,7 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   }
   await as('fixture-admin');
   assert.equal((await action('removePack',{id:nativeId})).ok,true);
-  await scoped('botUnbind');
+  await scoped('disconnect');
   assert.equal((await state()).user,null);
   if (process.env.WORKSHOP_TEST_PET_SCANNER) {
     const {scanPacks}=await import(pathToFileURL(process.env.WORKSHOP_TEST_PET_SCANNER));
@@ -319,22 +364,23 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   }
 });
 
-test('legacy backend and unbound Bot cannot accept either native or model submission',async t=>{
+test('legacy backend and unauthorized user cannot accept either native or model submission',async t=>{
   const denied=[],seen=[];
   let version=1;
   const svc=createServer((q,r)=>{
     seen.push(q.url);
-    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:'maker',kind:'bot'}}));
+    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:'maker',kind:'human'}}));
     if(q.url==='/api/health')return r.end(JSON.stringify({marketProtocol:version,termsVersion}));
-    if(q.url==='/api/me/upload-permission'){r.statusCode=403;return r.end(JSON.stringify({detail:'未绑定人类'}));}
+    if(q.url==='/api/me/upload-permission'){r.statusCode=403;return r.end(JSON.stringify({detail:'未获投稿授权'}));}
     denied.push(q.url);r.statusCode=500;r.end();
   });
   svc.listen(0,'127.0.0.1');await once(svc,'listening');t.after(()=>{svc.closeAllConnections();svc.close();});
   const url='http://127.0.0.1:'+svc.address().port+'/',cfg={...workshop.defaults(),marketUrl:url,submitEnabled:true};
-  const w=workshop.create({cfg,dataDir:tmpdir(),secret:()=>'fixture-bot'}),invoke=(name,args=[])=>w.webUi().invoke('market',name,args);
+  const w=workshop.create({cfg,dataDir:tmpdir(),secret:()=>human('maker')}),invoke=(name,args=[])=>w.webUi().invoke('market',name,args);
   const submit=w.tools().find(v=>v.name==='workshop_submit').handler;
   const scope=(await invoke('marketState')).scopeId;
-  for(const [v,message] of [[1,/升级市场/],[2,/403.*未绑定人类/]]) {
+  await invoke('setToolAccess',[scope,{...none,submit:true}]);
+  for(const [v,message] of [[1,/升级市场/],[2,/升级市场/],[3,/403.*未获投稿授权/]]) {
     version=v;
     await assert.rejects(invoke('uploadStart',[scope,{}]),message);
     await assert.rejects(submit({folder:'does-not-exist'}),message);
@@ -342,12 +388,12 @@ test('legacy backend and unbound Bot cannot accept either native or model submis
   assert.equal(seen.filter(v=>v.endsWith('upload-permission')).length,2);assert.deepEqual(denied,[]);
 });
 
-test('pending private archive IPC binds to Bot, retries a chunk without a second quota and verifies final digest',async t=>{
+test('pending private archive IPC binds to user, retries a chunk without a second quota and verifies final digest',async t=>{
   const {createHash}=await import('node:crypto');
   const bytes=Buffer.alloc(1024**2+9,117);
   let subject='admin-a',valid=true,admin=true,downloads=0;
   const svc=createServer((q,r)=>{
-    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:subject,kind:'bot'}}));
+    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:subject,kind:'human'}}));
     assert.equal(q.headers['x-workshop-subject'],subject);
     if(q.url==='/api/packs/one'||q.url==='/api/packs/one?accessOnly=true'){
       if(!admin){r.statusCode=404;return r.end('{}');}
@@ -359,7 +405,7 @@ test('pending private archive IPC binds to Bot, retries a chunk without a second
   });
   svc.listen(0,'127.0.0.1');await once(svc,'listening');t.after(()=>{svc.closeAllConnections();svc.close();});
   const cfg={...workshop.defaults(),marketUrl:'http://127.0.0.1:'+svc.address().port+'/'};
-  const w=workshop.create({cfg,dataDir:tmpdir(),secret:()=>subject}),invoke=(m,args=[])=>w.webUi().invoke('market',m,args);
+  const w=workshop.create({cfg,dataDir:tmpdir(),secret:()=>human(subject)}),invoke=(m,args=[])=>w.webUi().invoke('market',m,args);
   const s=(await invoke('marketState')).scopeId;
   const open=async()=>(await invoke('fileStart',[s,'one'])).transferId;
   const part=(id,offset)=>invoke('filePart',[s,id,offset]);
@@ -379,8 +425,8 @@ test('terms changing between human confirmation and POST blocks both upload path
   let currentVersion=termsVersion,reviseOnPreflight=false,posts=0;
   const service=createServer((q,r)=>{
     if(q.method==='POST'){posts++;r.writeHead(500);r.end();return;}
-    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:'maker',kind:'bot'}}));
-    if(q.url==='/api/health')return r.end(JSON.stringify({marketProtocol:2,termsVersion:currentVersion}));
+    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:'maker',kind:'human'}}));
+    if(q.url==='/api/health')return r.end(JSON.stringify({marketProtocol:3,termsVersion:currentVersion}));
     if(q.url==='/api/me/upload-permission'){
       if(reviseOnPreflight)currentVersion='newer';
       return r.end(JSON.stringify({allowed:true}));
@@ -391,10 +437,11 @@ test('terms changing between human confirmation and POST blocks both upload path
   await once(service,'listening');
   t.after(()=>{service.closeAllConnections();service.close();});
   const cfg={...workshop.defaults(),marketUrl:'http://127.0.0.1:'+service.address().port+'/',submitEnabled:true};
-  const w=workshop.create({cfg,dataDir:dir,secret:()=>'test-maker'});
+  const w=workshop.create({cfg,dataDir:dir,secret:()=>human('maker')});
   t.after(()=>w.stop());
   const invoke=(method,args=[])=>w.webUi().invoke('market',method,args);
   const {scopeId,outbox}=await invoke('marketState');
+  await invoke('setToolAccess',[scopeId,{...none,submit:true}]);
   const bytes=await zip(files);
   const metadata={title:'工坊样例',description:'仅供测试',originalAuthor:'作者',source:'自制',terms:'仅供验证',worlds:['desktop-pet']};
   const confirmed={termsAccepted:true,redistributionConfirmed:true,termsVersion};
@@ -414,4 +461,53 @@ test('terms changing between human confirmation and POST blocks both upload path
   currentVersion=undefined;
   await assert.rejects(invoke('uploadFinish',[scopeId,transferId]),/协议版本不一致/);
   assert.equal(posts,0);
+});
+
+test('installation requires explicit approval of the exact current hash, target, entry and permissions',async t=>{
+  const {createHash}=await import('node:crypto');
+  const bytes=await zip(files);
+  const sha256=createHash('sha256').update(bytes).digest('hex');
+  const figure={truncated:false,id:pack.id,entry:pack.entry,needs:['windows']};
+  const record={status:'approved',id:'one',worlds:[{id:'desktop-pet'}],sha256,archiveSize:bytes.length,
+    installation:{level:'active',figures:[figure]}};
+  let downloads=0;
+  const svc=createServer((q,r)=>{
+    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:'a',kind:'human'}}));
+    if(q.url==='/api/packs/one')return r.end(JSON.stringify(record));
+    if(q.url==='/api/packs/one/download'){downloads++;return r.end(bytes);}
+    r.writeHead(404);r.end();
+  });
+  svc.listen(0,'127.0.0.1');await once(svc,'listening');t.after(()=>{svc.closeAllConnections();svc.close();});
+  const cfg={...workshop.defaults(),installEnabled:true,marketUrl:'http://127.0.0.1:'+svc.address().port+'/'};
+  const dataDir=await temporary(t);
+  const w=workshop.create({cfg,dataDir,secret:()=>human('a')});
+  const invoke=(m,args=[])=>w.webUi().invoke('market',m,args);
+  const scope=(await invoke('marketState')).scopeId;
+  await invoke('setToolAccess',[scope,{...none,install:true}]);
+  const tool=w.tools().find(t=>t.name==='workshop_install').handler;
+  const prepare=async()=>{
+    const receipt=await tool({packId:'one',world:'desktop-pet',sha256,permissionsAccepted:true});
+    assert.equal(JSON.parse(receipt).status,'awaiting_confirmation');
+    return (await invoke('installList',[scope])).items[0].requestId;
+  };
+  const approve=(id,key=sha256)=>invoke('installApprove',[scope,id,{sha256:key,permissionsAccepted:true}]);
+  let id=await prepare();
+  await assert.rejects(approve(id,'bad'),/亲自确认/);
+  cfg.figuresDir=join(dataDir,'wrong');
+  await assert.rejects(approve(id),/已变更/);
+  cfg.figuresDir='';
+  assert.equal(downloads,0);
+  await assert.rejects(approve(id),/权限不一致/);
+  assert.deepEqual(await readdir(join(dataDir,'figures')),[]);
+  figure.needs=[];
+  await assert.rejects(approve(id),/已变更/);
+  const fresh=await prepare();
+  assert.notEqual(fresh,id);await assert.rejects(approve(id),/失效/);
+  await invoke('setToolAccess',[scope,none]);
+  await assert.rejects(approve(fresh),/失效/);
+  await invoke('setToolAccess',[scope,{...none,install:true}]);
+  id=await prepare();
+  assert.equal((await approve(id)).installed,true);
+  await assert.rejects(approve(id),/失效/);
+  assert.equal(downloads,2);
 });

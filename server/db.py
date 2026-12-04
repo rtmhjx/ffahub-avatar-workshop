@@ -96,6 +96,11 @@ def initialize():
         media.init_db(c)
         from . import attestation
         attestation.init_db(c)
+        # Keep legacy authorship and audit evidence. Revoke non-human privileges, not
+        # historical works. Triggers invalidate their votes on unpublished submissions.
+        c.execute("UPDATE users SET role='member' WHERE kind!='human' AND role='admin'")
+        c.execute("DELETE FROM reviewer_grants WHERE user_id IN (SELECT id FROM users WHERE kind!='human')")
+        c.execute("DELETE FROM ffa_sessions WHERE subject IN (SELECT id FROM users WHERE kind!='human')")
 
 
 def identity(request, *, for_upload=False):
@@ -103,12 +108,12 @@ def identity(request, *, for_upload=False):
     profile = principal(request, for_upload=True) if for_upload else principal(request)
     if profile is None:
         return None
-    if profile["kind"] != "bot":
-        raise HTTPException(403, "本工坊仅接受 FFAHub Bot")
+    if profile["kind"] != "human":
+        raise HTTPException(403, "本工坊仅接受 FFAHub 人类账号")
     with connect() as c:
         c.execute("BEGIN IMMEDIATE")
-        role = "admin" if (profile["id"] == os.getenv("WORKSHOP_BOOTSTRAP_BOT_SUBJECT")
-                           and not c.execute("SELECT 1 FROM users WHERE kind='bot' AND role='admin'").fetchone()) else "member"
+        role = "admin" if (profile["id"] == os.getenv("WORKSHOP_BOOTSTRAP_SUBJECT")
+                           and not c.execute("SELECT 1 FROM users WHERE kind='human' AND role='admin'").fetchone()) else "member"
         c.execute("""INSERT INTO users VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
             name=excluded.name WHERE users.kind=excluded.kind AND users.name!=excluded.name
             AND (excluded.name!=excluded.id OR users.name=users.id)""",
@@ -125,7 +130,7 @@ def identity(request, *, for_upload=False):
 def current_user(request, *, for_upload=False):
     user = identity(request, for_upload=for_upload)
     if user is None:
-        raise HTTPException(401, "请通过 Cortico World 使用 FFAHub Bot 连接工坊")
+        raise HTTPException(401, "请先使用 FFAHub 人类账号登录工坊")
     expected = request.headers.get("X-Workshop-Subject")
     if expected is not None and user["id"] != expected:
         raise HTTPException(409, "工坊账号已经切换，请刷新后重试")
@@ -138,7 +143,7 @@ def upload_user(request):
 
 def current_role(conn, subject):
     # Read live grants. Neither browser sessions nor installation tokens embed a local role.
-    row = conn.execute("SELECT role FROM workshop_users WHERE id=? AND kind='bot'", (subject,)).fetchone()
+    row = conn.execute("SELECT role FROM workshop_users WHERE id=? AND kind='human'", (subject,)).fetchone()
     return row[0] if row else None
 
 
@@ -164,7 +169,7 @@ def can_read_pack(role, subject, row):
 
 
 def require_admin(conn, user):
-    row = conn.execute("SELECT role FROM users WHERE id=? AND kind='bot'", (user["id"],)).fetchone()
+    row = conn.execute("SELECT role FROM users WHERE id=? AND kind='human'", (user["id"],)).fetchone()
     if not row or row[0] != "admin":
         raise HTTPException(403, "需要工坊管理员权限")
 

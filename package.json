@@ -1,22 +1,49 @@
 {
   "name": "cortico-world-avatar-workshop",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "type": "module",
   "description": "公益形象包工坊。浏览、回传预览图、安装已审核形象包、提交制作成果。",
-  "keywords": ["cortico-world", "cortico", "avatar"],
-  "engines": { "node": ">=22.16" },
+  "keywords": [
+    "cortico-world",
+    "cortico",
+    "avatar"
+  ],
+  "engines": {
+    "node": ">=22.16"
+  },
   "main": "./world/index.mjs",
-  "exports": { ".": "./world/index.mjs" },
-  "files": ["world", "describe.json", "README.md"],
+  "exports": {
+    ".": "./world/index.mjs"
+  },
+  "files": [
+    "world",
+    "describe.json",
+    "README.md"
+  ],
   "cortico": {
     "kind": "world",
     "api": 6,
     "displayName": "形象包工坊",
-    "tags": ["creative", "internet", "requires-key", "injection-risk"],
+    "tags": [
+      "creative",
+      "internet",
+      "requires-key",
+      "injection-risk"
+    ],
     "describe": "describe.json",
     "webUiClient": "world/panel.mjs"
   },
-  "scripts": { "test": "node --test test/*.test.mjs", "pack:world": "node scripts/pack-world.mjs", "verify:world": "node scripts/verify-world.mjs" },
-  "bundledDependencies": ["yauzl", "yazl"],
-  "dependencies": { "yauzl": "3.4.0", "yazl": "3.3.1" }
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "pack:world": "node scripts/pack-world.mjs",
+    "verify:world": "node scripts/verify-world.mjs"
+  },
+  "bundledDependencies": [
+    "yauzl",
+    "yazl"
+  ],
+  "dependencies": {
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1"
+  }
 }

@@ -4,10 +4,10 @@
 
 ## 发布
 
-候选版先在独立服务器或虚拟机验收。确认 Hub 已支持工坊投稿核验，并已备份 0.1 的数据后，才安排生产切换。每次部署需要使用唯一版本名。下面是独立验收服务器的示例命令，以 root 在源码根目录运行。
+候选版先在独立服务器或虚拟机验收。确认 Hub 已登记工坊专属 OIDC 客户端，并已备份旧版数据后，才安排生产切换。每次部署需要使用唯一版本名。下面是独立验收服务器的示例命令，以 root 在源码根目录运行。
 
 ```bash
-bash deploy/install.sh 0.2.0-rc.1-staging
+bash deploy/install.sh 0.3.0-staging
 ```
 
 脚本依据 Python 解释器和 `requirements.txt` 创建独立虚拟环境，并保存实际安装的依赖版本。每个版本位于 `/opt/avatar-workshop/releases/`，通过导入检查后切换 `current` 并重启 `avatar-workshop.service`。回环健康检查失败时，自动恢复前一版本及服务单元。SQLite 与私有媒体存储于 `/var/lib/avatar-workshop/`。配置与数据跨版本保留。
@@ -23,9 +23,7 @@ handle_path /avatar-workshop/* {
 
 ## 环境与 FFA 认证
 
-配置与凭据文件分别是 `/etc/avatar-workshop/config.env` 和 `/etc/avatar-workshop/credentials.env`，由 root 以 0600 权限维护。设置 `WORKSHOP_PUBLIC_URL`、`FFA_SERVICE_ID=avatar-workshop` 和 `FFA_SERVICE_SECRET`。设置 `WORKSHOP_BOOTSTRAP_BOT_SUBJECT` 为运营者已经核实、并拥有工坊主端的 Bot。浏览、上传和管理均要使用 Bot 凭据。初始人类管理员的旧主体不应复制到 Bot 设置中。
-
-从 0.1 升级时先备份数据库。首次启动新版会移除旧网页会话、连接码和关联的短期票据；作品、署名以及审核历史保留。先验证受权 Bot 可访问目录和管理台，再验证绑定和未绑定 Bot 的投稿。旧 Hub 可以验证主端身份，但缺少上传授权动作时，所有投稿将暂时关闭。Hub 维护者的补丁和检验步骤见[FFAHub 接入](ffa-onboarding.md)。生产切换应同时安排服务器和 World 升级。
+配置与凭据文件分别是 `/etc/avatar-workshop/config.env` 和 `/etc/avatar-workshop/credentials.env`，由 root 以 0600 权限维护。设置 `WORKSHOP_PUBLIC_URL`、`FFA_SERVICE_ID=avatar-workshop` 和 `FFA_SERVICE_SECRET`。另需设置 FFA_CLIENT_ID 和 FFA_CLIENT_SECRET。用 WORKSHOP_BOOTSTRAP_SUBJECT 指定首位人类超级管理员的稳定主体 ID。升级保留已有人类角色，撤销旧 Bot 角色。Bot 署名的历史数据不并入任何人类账号。登录及续期说明见 [FFAHub 接入](ffa-onboarding.md)。
 
 可在 config.env 设置下列媒体上限。MiB 和 KiB 均为二进制单位。
 

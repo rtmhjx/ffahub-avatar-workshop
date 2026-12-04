@@ -52,7 +52,9 @@ async function avatarArchive() {
     for await (const chunk of zip.outputStream) chunks.push(chunk);
   })();
   zip.addBuffer(Buffer.from('{"id":"native-test"}'), "colors.json");
-  zip.addBuffer(Buffer.from("item.".repeat(220000)), "sprites.txt", { compress: false });
+  zip.addBuffer(Buffer.from("item.".repeat(220000)), "sprites.txt", {
+    compress: false,
+  });
   zip.addBuffer(png, "logo.png");
   zip.end();
   await done;
@@ -68,18 +70,24 @@ async function until(check) {
 }
 
 test(
-  "unpaired World keeps the marketplace private inside the native panel",
+  "unconnected World keeps the marketplace private inside the native panel",
   enabled,
   async (t) => {
     const { mount } = await browserFixture(t);
     const { page, errors, calls } = await mount(null, { width: 390 });
-    const controls = page.getByRole("button", { name: /配对|绑定.*Bot/i });
-    await controls.first().waitFor();
-    assert.equal(await page.locator("input[type=password]").count(), 0);
-    assert.doesNotMatch(
-      await page.locator(".cw").innerText(),
-      /网页登录|人类登录|一次性连接码/,
+    const code = page.locator("[name=code]");
+    await code.waitFor();
+    const link = page.locator('a[href$="api/auth/connect"]');
+    assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(await code.getAttribute("type"), "password");
+    await code.fill("ws1_" + "x".repeat(43));
+    await page.locator("[data-form=exchange] [type=submit]").click();
+    assert.equal(await code.inputValue(), "");
+    assert.equal(
+      calls.some((c) => c.method === "exchangeCode"),
+      false,
     );
+    assert.equal(await page.locator("[data-act=tools]").count(), 0);
     assert.equal(
       calls.some((c) => c.method === "marketAction"),
       false,
@@ -208,7 +216,7 @@ test(
     });
     assert.equal(submitted.coverIndex, 1);
     assert.equal(submitted.previewCount, 2);
-    assert.equal(submitted.author.kind, "bot");
+    assert.equal(submitted.author.kind, "human");
     assert.equal(
       submitted.sha256,
       createHash("sha256").update(zip).digest("hex"),
@@ -258,7 +266,7 @@ test(
       await p.locator(".cw .content").innerText(),
       /原作者.*工坊测试作者/,
     );
-    assert.match(await p.locator(".cw .content").innerText(), /投稿 Bot/);
+    assert.match(await p.locator(".cw .content").innerText(), /投稿账号/);
     await p.locator("[data-act=like-pack]").click();
     await until(
       async () =>
@@ -296,7 +304,7 @@ test(
     await p.locator("[data-page=submit]").first().click();
     await acceptTerms(form);
     await form.locator("[data-act=draft-clear]").click();
-    await p.locator("[name=title]").fill("离开此 Bot 应清除的草稿");
+    await p.locator("[name=title]").fill("离开此账号 应清除的草稿");
     await acceptTerms(form);
     await maker.switchSubject("admin");
     await p.locator("[data-page=admin]").first().waitFor();
@@ -317,9 +325,9 @@ test(
       "block",
     );
     p.once("dialog", (d) => d.accept());
-    await p.locator("[data-act=bot-unbind]").click();
-    await p.locator("[data-act=pair-start]").waitFor();
-    assert.equal(await p.locator("[data-act=bot-unbind]").count(), 0);
+    await p.locator("[data-act=disconnect]").click();
+    await p.locator("[data-form=exchange]").waitFor();
+    assert.equal(await p.locator("[data-act=disconnect]").count(), 0);
     assert.equal(await p.locator("form[data-form=upload]").count(), 0);
     assert.deepEqual(maker.errors, []);
     assert.deepEqual(reviewer.errors, []);
@@ -394,6 +402,24 @@ test(
         .tools()
         .find((t) => t.name === "workshop_submit")
         .handler({ folder });
+    await assert.rejects(prepare(), /未授权/);
+    await page.locator("[data-act=tools]").click();
+    const permissions = page.locator("[data-form=delegation]");
+    for (const name of ["browse", "install", "submit"])
+      assert.equal(
+        await permissions.locator("[name=" + name + "]").isChecked(),
+        false,
+      );
+    assert.ok(await permissions.locator("[name=install]").isDisabled());
+    await permissions.locator("[name=submit]").check();
+    await assert.rejects(prepare(), /未授权/);
+    await permissions.locator("[type=submit]").click();
+    await page.getByText("模型权限 · 1/3").waitFor();
+    assert.deepEqual(
+      (await world.webUi().invoke("market", "marketState")).toolAccess,
+      { browse: false, install: false, submit: true },
+    );
+    await page.locator("[data-act=tools]").click();
     await prepare();
     await page.locator("[data-page=submit]").first().click();
     await page.locator(".cw-prepared-item > summary").click();
@@ -560,6 +586,146 @@ test(
       (await (await request("admin", "packs/" + folder.id)).json()).status,
       "approved",
     );
+    assert.deepEqual(maker.errors, []);
+    assert.deepEqual(admin.errors, []);
+  },
+);
+
+test(
+  "a script stays pending after one vote; installing it needs separate human consent",
+  enabled,
+  async (t) => {
+    const { mount, request } = await browserFixture(t);
+    const maker = await mount("maker", { install: true });
+    const admin = await mount("admin");
+    const json = async (subject, path, options) => {
+      const r = await request(subject, path, options),
+        v = await r.json();
+      assert.ok(r.ok, JSON.stringify(v));
+      return v;
+    };
+    const write = (method, input) => ({
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    await json("reviewer", "me");
+    await json(
+      "admin",
+      "admin/users/reviewer/role",
+      write("PUT", { role: "reviewer" }),
+    );
+    const manifest = {
+      id: "panel-avatar",
+      manifest: 2,
+      api: 2,
+      entry: "figure.js",
+      export: "draw",
+      vocab: [],
+      name: { zh: "测试" },
+      about: { zh: "仅供测试" },
+      needs: ["windows"],
+    };
+    const script = "export function draw() { return {}; }";
+    const archive = new yazl.ZipFile(),
+      chunks = [];
+    archive.addBuffer(Buffer.from(JSON.stringify(manifest)), "figure.json");
+    archive.addBuffer(Buffer.from(script), "figure.js");
+    archive.addBuffer(png, "logo.png");
+    archive.end();
+    for await (const chunk of archive.outputStream) chunks.push(chunk);
+    const body = new FormData();
+    body.set(
+      "metadata",
+      JSON.stringify({
+        title: "请求安装",
+        description: "Test",
+        source: "自制",
+        originalAuthor: "测试",
+        terms: "仅供测试",
+        worlds: ["desktop-pet"],
+        tags: [],
+        coverIndex: 0,
+        termsAccepted: true,
+        termsVersion: WORKSHOP_TERMS_VERSION,
+        redistributionConfirmed: true,
+      }),
+    );
+    body.set("archive", new Blob([Buffer.concat(chunks)]), "install-test.zip");
+    const { id } = await json("maker", "packs", { method: "POST", body });
+    const a = admin.page;
+    await a.locator("[data-page=admin]").click();
+    await a.locator('[data-review="' + id + '"]').click();
+    const vote = a.locator("[data-act=review-approve]");
+    await vote.waitFor();
+    for (const check of await a.locator("[name=reviewed]").all())
+      await check.check();
+    await vote.click();
+    await a
+      .locator("[role=status]")
+      .filter({ hasText: "已确认 1/2" })
+      .waitFor();
+    assert.ok(await vote.isDisabled());
+    const staff = await json("reviewer", "packs/" + id);
+    assert.equal(staff.status, "pending");
+    await json(
+      "reviewer",
+      "admin/packs/" + id + "/review",
+      write("POST", {
+        decision: "approve",
+        reviewed: staff.reviewItems.map((x) => x.id),
+      }),
+    );
+    const p = maker.page;
+    const install = () =>
+      maker.world
+        .tools()
+        .find((t) => t.name === "workshop_install")
+        .handler({ packId: id, world: "desktop-pet" });
+    await assert.rejects(install(), /未授权/);
+    const toggle = p.locator("[data-act=tools]"),
+      auth = p.locator("[data-form=delegation]");
+    await toggle.click();
+    await auth.locator("[name=install]").check();
+    await auth.locator("[type=submit]").click();
+    await p.getByText("模型权限 · 1/3").waitFor();
+    await toggle.click();
+    assert.equal(JSON.parse(await install()).status, "awaiting_confirmation");
+    await p.locator("[data-page=installs]").first().click();
+    const f = p.locator("[data-form=install]");
+    await f.waitFor();
+    const list = p.locator("[data-install-list]");
+    assert.match(await list.innerText(), /figure\.js/);
+    assert.match(await list.innerText(), /windows/);
+    assert.ok((await list.innerText()).includes(staff.sha256));
+    assert.ok(await f.locator("[type=submit]").isDisabled());
+    await f.dispatchEvent("submit");
+    assert.equal(
+      maker.calls.some((c) => c.method === "installApprove"),
+      false,
+    );
+    await f.locator("[data-discard-install]").click();
+    await f.waitFor({ state: "detached" });
+    await install();
+    await p.getByText("刷新安装请求").click();
+    await f.locator("[name=permissionsAccepted]").check();
+    const state = await maker.world.webUi().invoke("market", "marketState");
+    const {
+      items: [plan],
+    } = await maker.world
+      .webUi()
+      .invoke("market", "installList", [state.scopeId]);
+    await assert.rejects(readFile(join(plan.directory, "figure.js")));
+    await f.locator("[type=submit]").click();
+    await f.waitFor({ state: "detached" });
+    assert.equal(
+      await readFile(join(plan.directory, "figure.js"), "utf8"),
+      script,
+    );
+    await toggle.click();
+    await auth.locator("[data-revoke-tools]").click();
+    await p.getByText("模型权限 · 0/3").waitFor();
+    await assert.rejects(install(), /未授权/);
     assert.deepEqual(maker.errors, []);
     assert.deepEqual(admin.errors, []);
   },
