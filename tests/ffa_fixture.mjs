@@ -23,14 +23,9 @@ const app = await createApp({
 }, { store: new Store(), sendMail: async () => {} });
 await new Promise(done => app.server.listen(Number(process.env.FFA_TEST_PORT), '127.0.0.1', done));
 const human = app.accounts.createHuman('person@example.test', 'Fixture user', null);
-const cookie = app.accounts.issue(human.id).cookie;
 const proofGrant = (service, person=human) => app.authz.exchange(service, {
   proof: app.authz.createProof(person.id, { service:service.id, scope:'login' }).proof, operationId:randomUUID(),
 }).accessToken;
-const artists = [1, 2].map(() => {
-  const person = app.accounts.createHuman('artists@example.test', 'Same artist', null);
-  return { id:person.id, token:proofGrant(service,person), cookie:app.accounts.issue(person.id).cookie };
-});
 const bot = app.hub.createBot('Fixture bot', human.id).bot.id;
 const keys = await generateKeyPair('EdDSA', { extractable:true });
 const installationId = randomUUID();
@@ -65,23 +60,22 @@ assert.throws(()=>app.authz.pollPairing(dead));
 assert.throws(()=>app.authz.approvePairing(human.id,{pairingId:dead.pairingId,shortCode:dead.shortCode,bot}));
 const humanToken = proofGrant(service);
 assert.equal(app.authz.authorize(service,{token:humanToken,action:'bot.execute',routeEpoch:0}).allowed,false);
-process.stdout.write(JSON.stringify({ issuer, cookie, human:human.id, bot, botToken, secondBotToken,
-    artists, token:humanToken, other:proofGrant(other) })+'\n');
+const anonymous = app.hub.createBot('Fixture bot');
+const freePair = await app.authz.startPairing({service:service.id,label:'Independent',deviceId:'independent-device',installationId:'independent',
+  publicKey:await exportJWK(alternateKeys.publicKey)},'loopback-free');
+await app.authz.provePairing({...freePair,signature:await sign({pairingId:freePair.pairingId,challenge:freePair.challenge,
+  installationId:'independent',service:service.id},alternateKeys.privateKey)});
+app.authz.recoverPairing({...freePair,bot:anonymous.bot.id,recoveryCredential:anonymous.recoveryCredential}, 'loopback-free');
+const freeToken = app.authz.pollPairing(freePair).accessToken;
+assert.equal(app.authz.introspect(service,{token:freeToken}).isPrimary,true);
+assert.equal(app.hub.members(anonymous.bot.id).length,0);
+process.stdout.write(JSON.stringify({issuer, human:human.id, bot, botToken, secondBotToken, free:anonymous.bot.id, freeToken,
+    token:humanToken, other:proofGrant(other) })+'\n');
 for await (const cmd of createInterface({ input:process.stdin })) {
   if (cmd === 'primary') app.authz.setPrimary(human.id, bot, service.id+':'+installationId, 0);
-  if (cmd === 'switch-primary') {
-    const invited = app.hub.invite(human.id,bot,artists[0].id,'member');
-    app.hub.acceptInvite(artists[0].id,invited.id,true);
-    assert.throws(()=>app.authz.setPrimary(artists[0].id,bot,service.id+':second',1));
-    app.authz.setPrimary(human.id,bot,service.id+':second',1);
-    assert.equal(app.authz.authorize(service,{token:botToken,action:'bot.execute',routeEpoch:1}).allowed,false);
-    assert.equal(app.authz.authorize(service,{token:secondBotToken,action:'bot.execute',routeEpoch:1}).allowed,false);
-    assert.equal(app.authz.authorize(service,{token:secondBotToken,action:'bot.execute',routeEpoch:2}).allowed,true);
-  }
-  if (cmd === 'revoke') app.accounts.revoke(human.id,'test');
-  if (cmd === 'ban') app.hub.ban('maintainer',artists[0].id,60000,'test ban');
-  if (cmd === 'unban') app.hub.unban('maintainer',artists[0].id);
-  if (cmd === 'expire-codes') app.store.stmt("UPDATE oidc SET expires=1 WHERE model='AuthorizationCode'").run();
+  if (cmd === 'switch-primary') app.authz.setPrimary(human.id,bot,service.id+':second',1);
+  if (cmd === 'release') app.hub.release(human.id,bot);
+  if (cmd === 'revoke-primary') app.authz.revokeInstallation(human.id,service.id+':second');
   process.stdout.write('ok\n');
 }
 await app.close();

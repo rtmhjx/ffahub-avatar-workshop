@@ -65,10 +65,10 @@ def seed(title):
     sys.path.insert(0, str(base / "current"))
     from server import db, media
     from starlette.datastructures import UploadFile
-    user = {"id":"drill-artist", "kind":"human", "role":"member"}
-    media.current_user = lambda _: user  # Instance-local synthetic identity.
+    user = {"id":"drill-artist", "kind":"bot", "role":"member"}
+    media.upload_user = lambda _: user  # Instance-local synthetic identity.
     with db.connect() as conn:
-        conn.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?)", (user["id"],"Drill artist","human","member"))
+        conn.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?)", (user["id"],"Drill artist","bot","member"))
     image = io.BytesIO()
     Image.new("RGB",(32,32),"green").save(image,format="PNG")
     archive = io.BytesIO()

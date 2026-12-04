@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { install, MAX_ARCHIVE, profile, slug, submission } from './files.mjs';
 import { botPairing } from './pairing.mjs';
+import { marketAction } from './actions.mjs';
+import { binary,transfers } from './transfers.mjs';
 
 const id = 'avatar-workshop';
 const label = '形象包工坊';
 const defaultMarket = 'https://8.137.59.209/avatar-workshop/';
-const hubOrigins = new Set(['https://ffahub.net','https://8.148.13.225:8443']);
 const MiB = 1024 ** 2;
 const describe = JSON.parse(readFileSync(new URL('../describe.json', import.meta.url),'utf8'));
 const flag = { workshop_browse:'browseEnabled', workshop_install:'installEnabled', workshop_submit:'submitEnabled' };
@@ -28,7 +29,7 @@ export function marketFolders(input) {
 export function credential(ctx, base) {
   const lookup = name => {try { return ctx.secret(name) || ''; } catch { return ''; }};
   const value = lookup(tokenName(base));
-  if (value === 'use-host-login') return '';
+  if (value === 'use-host-login' || value === 'disconnected') return '';
   return value || (process.env.AVATAR_WORKSHOP_URL && marketUrl(process.env.AVATAR_WORKSHOP_URL) === base ?
     lookup('AVATAR_WORKSHOP_TOKEN') : '');
 }
@@ -48,53 +49,63 @@ async function bounded(response, limit) {
   return Buffer.concat(chunks,size);
 }
 
-function hostLogin(ctx,base) {
-  if (base !== marketUrl(process.env.AVATAR_WORKSHOP_URL || defaultMarket)) return undefined;
-  return ctx.hostServices?.get('ffa-hub.login');
-}
-
-async function hostGrant(capability) {
-  const login = await capability.signIn();
-  if (login.status !== 'ready') throw Error('宿主 FFA 登录状态为 ' + String(login.status) + '。请在 World 页完成宿主登录及本工坊的服务授权。');
-  const s = login.session;
-  if (!hubOrigins.has(s?.issuer) || s.audience !== 'avatar-workshop' || s.scope !== 'login' ||
-      !s.accessToken || typeof s.accessToken !== 'string') throw Error('宿主提供的 FFA 登录凭据不属于本工坊');
-  return s.accessToken;
-}
-
-async function client(ctx, signal) {
-  const base = marketUrl(ctx.cfg.marketUrl);
-  const cap = hostLogin(ctx,base);
-  const manual = credential(ctx,base);
-  const token = manual || (cap && await hostGrant(cap));
-  if (!token) throw Error('请先在 World 面板绑定此市场使用的 FFA 服务令牌');
-  async function checkCurrent() {
+// Only accept a credential for the configured workshop. The Cortico host login
+// capability authenticates humans and Starpost tokens have a different audience.
+async function client(ctx, signal, observe) {
+  const base = marketUrl(ctx.cfg.marketUrl), token = credential(ctx,base);
+  if (!token) throw Error('请先授权本工坊的 FFAHub Bot。若星邮已有主运行端，请为工坊使用独立 Bot。');
+  let user;
+  function checkCurrent() {
+    observe();
     signal?.throwIfAborted();
-    if (marketUrl(ctx.cfg.marketUrl) !== base || credential(ctx,base) !== manual || (!manual && await hostGrant(cap) !== token)) {
-      throw Error('工坊身份或地址已变更，请重新操作');
-    }
-    signal?.throwIfAborted();
+    if (marketUrl(ctx.cfg.marketUrl)!==base || credential(ctx,base)!==token) throw Error('工坊身份或地址已变更，请重新操作');
   }
-  async function get(path, body, key) {
-    await checkCurrent();
-    const response = await fetch(new URL('api/' + path,base), {
-      method: body ? 'POST' : 'GET', headers:{authorization:'Bearer ' + token,...(key ? {'Idempotency-Key':key} : {})},
-      redirect:'error', signal, ...(body ? {body} : {}),
+  async function get(path, body, key, method=body?'POST':'GET', extraSignal) {
+    checkCurrent();
+    const res = await fetch(new URL('api/'+path,base), {
+      method,headers:{authorization:'Bearer '+token,...(user?{'X-Workshop-Subject':user.id}:{}),
+        ...(typeof body==='string'?{'content-type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{})},
+      redirect:'error',signal:extraSignal?AbortSignal.any([signal,extraSignal]):signal,...(body?{body}:{})
     });
-    if (!response.ok) {
-      const data = await bounded(response,64 * 1024);
-      let detail;
-      try { detail=JSON.parse(data).detail; } catch { /* Non-JSON reverse proxy response. */ }
-      const retry = response.headers.get('retry-after');
-      throw Error('工坊 HTTP ' + response.status + (typeof detail === 'string' ? ' ' + detail : '') + (retry ? '；可在 ' + retry + ' 秒后重试' : ''));
+    try {checkCurrent();} catch(e) {await res.body?.cancel();throw e;}
+    if(!res.ok) {
+      const data=await bounded(res,64*1024);
+      let detail; try {detail=JSON.parse(data).detail;} catch {}
+      const retry=res.headers.get('retry-after');
+      throw Error('工坊 HTTP '+res.status+(typeof detail==='string'?' '+detail:'')+(retry?'；可在 '+retry+' 秒后重试':''));
     }
-    return response;
+    return res;
   }
-  return { base, get, checkCurrent, async json(path,body,key) {
-    const result=JSON.parse(await bounded(await get(path,body,key),2 * MiB));
-    await checkCurrent();
-    return result;
-  }};
+  async function json(path,body,key,method,extraSignal) {
+    // A legacy server accepted uploads without a Hub-verified human binding.
+    // Both the native panel and the model pass through this compatibility gate.
+    if(path==='packs' && body) {
+      await uploadVersion();
+    }
+    const data=JSON.parse(await bounded(await get(path,body,key,method,extraSignal),2*MiB));
+    checkCurrent();return data;
+  }
+  user=(await json('me',undefined,undefined,'GET',AbortSignal.timeout(20000))).user;
+  if(user?.kind!=='bot' || typeof user.id!=='string' || !user.id) throw Error('工坊只接受有效的 FFAHub Bot 主体');
+  async function uploadVersion() {
+    const health=await json('health');
+    if(health.marketProtocol!==2)throw Error('此市场服务版本尚不支持受人类绑定核验保护的投稿，请先升级市场。');
+  }
+  async function uploadPermission() {
+    await uploadVersion();
+    if((await json('me/upload-permission')).allowed!==true)throw Error('工坊未确认此 Bot 的投稿权限');
+  }
+  return {base,user,get,json,checkCurrent,uploadPermission};
+}
+async function preview(api,packId,index) {
+  const pid=slug(packId);
+  if(!Number.isInteger(index)||index<0||index>8)throw Error('预览序号应为 0 至 8');
+  const response=await api.get('packs/'+pid+'/previews/'+index);
+  const mime=response.headers.get('content-type')?.split(';')[0];
+  const bytes=await bounded(response,5*MiB);
+  api.checkCurrent();
+  if(mime!=='image/webp'||bytes.toString('ascii',0,4)!=='RIFF'||bytes.toString('ascii',8,12)!=='WEBP')throw Error('预览响应不是 WebP 图片');
+  return {bytes,mime};
 }
 function page(args) {
   const q = new URLSearchParams();
@@ -117,12 +128,7 @@ async function browse(api,args) {
     case 'worlds': route = 'worlds'; break;
     case 'preview': {
       const pack = slug(args.packId), index = args.index ?? 0;
-      if (!Number.isInteger(index) || index < 0 || index > 8) throw Error('预览序号应为 0 至 8');
-      const response = await api.get('packs/' + pack + '/previews/' + index);
-      const mime = response.headers.get('content-type')?.split(';')[0];
-      const bytes = await bounded(response,5 * MiB);
-      await api.checkCurrent();
-      if (mime !== 'image/webp' || bytes.toString('ascii',0,4) !== 'RIFF' || bytes.toString('ascii',8,12) !== 'WEBP') throw Error('预览响应不是 WebP 图片');
+      const {bytes,mime}=await preview(api,pack,index);
       const name = pack + '-' + (index+1) + '.webp';
       return {text:'已取得预览图。可用会话渠道的图片发送工具将本回执附件句柄发送给使用者。',
         blobs:[{bytes,mime,name,fallbackText:'工坊作品 ' + pack + ' 第 ' + (index+1) + ' 张预览图'}]};
@@ -148,108 +154,88 @@ const fields = {
 export default {
   id,label,defaults,describe,
   create(ctx) {
-    const bot = botPairing();
-    let scope = new AbortController();
-    let generation=0;
-    const scopeKey=randomBytes(32);
+    let bot=botPairing(),scope=new AbortController(),generation=0,previous,verifiedBot;
+    const scopeKey=randomBytes(32), files=transfers();
     function invalidate() {
-      scope.abort(new Error('工坊身份已变更，请重新操作'));
-      scope = new AbortController();
-      generation++;
+      scope.abort(Error('工坊身份或地址已变更，请重新操作'));
+      scope=new AbortController(); generation++; verifiedBot=undefined; bot=botPairing();
+      return files.clear();
+    }
+    function current() {
+      const base=marketUrl(ctx.cfg.marketUrl), token=credential(ctx,base);
+      const snapshot=JSON.stringify([base,token]);
+      if(previous!==undefined && previous!==snapshot)void invalidate().catch(()=>{});
+      previous=snapshot;
+      return createHmac('sha256',scopeKey).update(JSON.stringify([base,generation,token])).digest('hex');
+    }
+    function verify(scopeId) {
+      if(typeof scopeId!=='string' || current()!==scopeId)throw Error('工坊身份或地址已变更，请重新操作');
     }
     function bind(url,value) {
-      ctx.storeSecret(tokenName(url),value);
-      invalidate();
+      ctx.storeSecret(tokenName(url),value);previous=undefined;return invalidate();
     }
-    function requestClient(signal) {
-      return client(ctx,signal ? AbortSignal.any([scope.signal,signal]) : scope.signal);
+    async function requestClient(signal) {
+      current();
+      const api=await client(ctx,signal?AbortSignal.any([scope.signal,signal]):scope.signal,current);
+      api.checkCurrent();
+      if(verifiedBot!==undefined && verifiedBot!==api.user.id) {
+        await invalidate();throw Error('工坊 Bot 主体已变更，请刷新后重试');
+      }
+      verifiedBot=api.user.id;
+      return api;
     }
     return {
-      id,
-      envPromptVars:() => null,
-      async start() {}, async stop() {invalidate();},
+      id,envPromptVars:()=>null,
+      async start(){},async stop(){await invalidate();},
       webUi() {
-        let base;
-        try {base = marketUrl(ctx.cfg.marketUrl);} catch {}
-        return {label,panels:[{id:'market',title:'工坊市场'}], links:base ? [{label:'打开形象包市场',href:base}] : [],
-          config:[{id,owner:'world:' + id,schema:{type:'object',title:label,properties:Object.fromEntries(
-            Object.entries(fields).map(([k,s]) => ['worlds.' + id + '.' + k,s]))}}],
-          async invoke(panel,method,args) {
-            if (panel !== 'market') throw Error('未知的面板');
-            const url = marketUrl(ctx.cfg.marketUrl);
-            const capability = hostLogin(ctx,url);
-            if (method === 'scopeId') {
-              const active=credential(ctx,url) || (capability ? await hostGrant(capability) : '');
-              return createHmac('sha256',scopeKey).update(JSON.stringify([url,generation,active])).digest('hex');
+        return {label,panels:[{id:'market',title:'工坊市场'}],links:[],
+          config:[{id,owner:'world:'+id,schema:{type:'object',title:label,properties:Object.fromEntries(
+            Object.entries(fields).map(([k,s])=>['worlds.'+id+'.'+k,s]))}}],
+          async invoke(panel,method,args=[]) {
+            if(panel!=='market'||!Array.isArray(args))throw Error('未知的面板请求');
+            const url=marketUrl(ctx.cfg.marketUrl), scopeId=current();
+            const botAllowed=url===marketUrl(process.env.AVATAR_WORKSHOP_URL || defaultMarket);
+            if(method==='marketState') {
+              const state={url,user:null,scopeId,botPairing:botAllowed,hostLogin:false,interactive:false};
+              if(credential(ctx,url)) {
+                try {
+                  const api=await requestClient(AbortSignal.timeout(30000));
+                  state.user=api.user;
+                  state.outbox=join(ctx.cfg.outboxDir||join(ctx.dataDir,id,'outbox'),...marketFolders(url),slug(api.user.id));
+                } catch(e) {state.user=null;state.authError=e.message;}
+              }
+              verify(scopeId);return state;
             }
-            const allowPairing=url === marketUrl(process.env.AVATAR_WORKSHOP_URL || defaultMarket);
-            if (method === 'marketUrl') return {url,bound:!!credential(ctx,url),hostLogin:!!capability,interactive:!!capability?.interactive,botPairing:allowPairing};
-            if (method === 'botBegin' || method === 'botComplete') {
-              if (!allowPairing) throw Error('此市场地址尚未被部署者指定为 FFA 服务目标');
-              if (method === 'botBegin') return bot.begin();
-              return bot.complete(async token => {
-                const r=await fetch(new URL('api/me',url),{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});
-                if (!r.ok || JSON.parse(await bounded(r,64*1024)).user?.kind !== 'bot') throw Error('请在 FFA Hub 将本安装设为该 Bot 的主运行端，然后重试');
-                bind(url,token);
+            if(method==='botBegin'||method==='botComplete') {
+              if(args.length)verify(args[0]);
+              if(!botAllowed)throw Error('此市场地址尚未被部署者指定为 FFA 服务目标');
+              if(method==='botBegin'){const result=await bot.begin();verify(scopeId);return result;}
+              return bot.complete(async (token,subject)=>{
+                const r=await fetch(new URL('api/me',url),{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.any([scope.signal,AbortSignal.timeout(20000)])});
+                const me=JSON.parse(await bounded(r,64*1024)).user;
+                if(!r.ok || me?.kind!=='bot' || me.id!==subject)throw Error('该安装未获准代表工坊 Bot。请使用已有工坊主运行端或独立的工坊 Bot；切换星邮 Bot 的主运行端会中断星邮。');
+                verify(scopeId);await bind(url,token);
               });
             }
-            if (method === 'exchangeCode') {
-              if (args[0] !== url || !/^[A-Za-z0-9_-]{32}$/.test(args[1])) throw Error('工坊地址已变更或连接码无效');
-              const reply = await fetch(new URL('api/auth/world-exchange',url),{
-                method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify({code:args[1]}),signal:AbortSignal.timeout(20000)
-              });
-              const value = JSON.parse(await bounded(reply,64*1024));
-              if (!reply.ok || typeof value.token !== 'string' || !/^[A-Za-z0-9_-]{8,2048}$/.test(value.token) ||
-                  !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= Date.now()/1000) throw Error('连接码无效、已到期或已使用');
-              bind(url,value.token);
-              return {expiresAt:value.expiresAt};
+            verify(args[0]);
+            if(method==='botUnbind'){await bind(url,'disconnected');return {bound:false};}
+            if(method==='transferEnd')return files.end(scopeId,args[1]);
+            if(!['marketAction','preview','fileStart','filePart','uploadStart','uploadPart','uploadFinish'].includes(method))throw Error('未知的操作');
+            // Chunk IPC transfers can be large. Reuse the associated transaction's
+            // locally fenced scope, while every network mutation verifies the Bot.
+            if(method==='uploadPart') {
+              const local={checkCurrent:()=>verify(scopeId)};
+              const result=await files[method](local,scopeId,...args.slice(1));
+              verify(scopeId);return result;
             }
-            if (method === 'hostSelect') {
-              if (!capability) throw Error('宿主没有提供 FFA 登录能力');
-              await hostGrant(capability);
-              bind(url,'use-host-login');
-              return {ready:true};
-            }
-            if (method === 'hostBegin') {
-              if (!capability?.interactive) throw Error('请在管理共同登录的 World 发起 FFA 登录');
-              const flow = await capability.interactive.begin();
-              const target = new URL(flow.authorizationUrl);
-              if (!hubOrigins.has(target.origin) || target.username || target.password || !/^[A-Z0-9_-]{8}$/.test(flow.shortCode)) throw Error('宿主返回了无效的登录地址或短码');
-              return {url:target.href,code:flow.shortCode};
-            }
-            if (method === 'hostComplete') {
-              if (!capability?.interactive) throw Error('请在管理共同登录的 World 完成 FFA 登录');
-              const {status} = await capability.interactive.complete();
-              if (status !== 'ready') throw Error('宿主等待 FFA 登录确认');
-              await hostGrant(capability);
-              bind(url,'use-host-login');
-              return {ready:true};
-            }
-            if (method === 'catalog') {
-              const q = String(args[0] ?? '').slice(0,120);
-              const offset = Math.min(1000000, Math.max(0,Number(args[1]) || 0));
-              const api=await requestClient(AbortSignal.timeout(30000));
-              const [page,me]=await Promise.all([api.json('packs?' + new URLSearchParams({q,offset,limit:'8'})),api.json('me')]);
-              const outbox=ctx.cfg.outboxDir || join(ctx.dataDir,id,'outbox');
-              return {...page,viewerId:me.user.id,outbox:join(outbox,...marketFolders(api.base),slug(me.user.id))};
-            }
-            if (method === 'cover') {
-              const api = await requestClient(AbortSignal.timeout(60000));
-              const pack = await api.json('packs/' + slug(args[0]));
-              if (pack.status !== 'approved') throw Error('该作品尚未发布');
-              const image = (await browse(api,{action:'preview',packId:pack.id,index:pack.coverIndex})).blobs[0];
-              return {$binary:{mime:image.mime,base64:image.bytes.toString('base64')}};
-            }
-            if (method === 'bindToken') {
-              if (args[0] !== url || typeof args[1] !== 'string' || !/^\S{8,8192}$/.test(args[1])) throw Error('市场地址已变更或令牌无效');
-              // Confirm the token is valid for this service before replacing the stored one.
-              const probe = await fetch(new URL('api/me',url),{redirect:'error',headers:{authorization:'Bearer ' + args[1]},signal:AbortSignal.timeout(15000)});
-              const me = JSON.parse(await bounded(probe,64*1024));
-              if (!probe.ok || !me.user?.id) throw Error('此市场未接受该身份');
-              bind(url,args[1]);
-              return {bound:true};
-            }
-            throw Error('未知的操作');
+            const api=await requestClient(method==='fileStart'?undefined:AbortSignal.timeout(method==='uploadFinish'?3600000:120000));
+            verify(scopeId);
+            let result;
+            if(method==='uploadStart')await api.uploadPermission();
+            if(method==='marketAction')result=await marketAction(api,args[1],args[2]);
+            if(method==='preview'){const img=await preview(api,args[1],args[2]);result=binary(img.bytes,img.mime);}
+            if(method==='fileStart'||method==='filePart'||method==='uploadStart'||method==='uploadFinish')result=await files[method](api,scopeId,...args.slice(1));
+            verify(scopeId);return result;
           }};
       },
       tools() {
@@ -260,7 +246,8 @@ export default {
             const api = await requestClient(signal);
             if (spec.name === 'workshop_browse') return browse(api,args);
             if (spec.name === 'workshop_submit') {
-              const me = await api.json('me');
+              await api.uploadPermission();
+              const me = {user:api.user};
               const root=ctx.cfg.outboxDir || join(ctx.dataDir,id,'outbox');
               const {form,key} = await submission(root,args.folder,signal,me.user.id,marketFolders(api.base));
               await api.checkCurrent();

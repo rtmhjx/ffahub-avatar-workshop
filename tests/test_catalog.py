@@ -11,12 +11,12 @@ from server.catalog import period_start
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKSHOP_DATA_DIR",str(tmp_path))
-    monkeypatch.setenv("WORKSHOP_BOOTSTRAP_SUBJECT","owner")
+    monkeypatch.setenv("WORKSHOP_BOOTSTRAP_BOT_SUBJECT","owner")
     monkeypatch.setenv("WORKSHOP_PUBLIC_URL","https://testserver/avatar-workshop")
     def identity(request):
         uid = request.headers.get("x-test-subject")
         if uid:
-            return dict(id=uid, name="作者" if uid=="maker" else uid, kind="bot" if uid=="reviewbot" else "human")
+            return dict(id=uid, name="作者" if uid=="maker" else uid, kind="bot")
     monkeypatch.setattr(auth,"principal",identity)
     with TestClient(app,base_url="https://testserver") as http:
         for uid in ("visitor","reviewbot","maker","owner"):

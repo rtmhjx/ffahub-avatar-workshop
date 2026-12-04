@@ -1,0 +1,80 @@
+diff --git a/src/authorizations.mjs b/src/authorizations.mjs
+index 1bc546c..9e49bc4 100644
+--- a/src/authorizations.mjs
++++ b/src/authorizations.mjs
+@@ -111,6 +111,28 @@ export class Authorizations {
+       return { active: true, issuer: this.issuer, subject: i.owner, principalType: 'bot', audience: i.audience, authorizationId: i.id, installationId: i.installationId, deviceId: i.deviceId, role: 'connector', scope: i.scope, botId: i.owner, routeEpoch: b.routeEpoch ?? 0, isPrimary: b.primaryInstallation === i.id, expiresAt: i.expires };
+     } catch (e) { if (e.status) return { active: false }; throw e; }
+   }
+-  authorize(service, input) { const auth = this.introspect(service, input); if (!auth.active) return { allowed: false, reason: 'authorization_inactive' }; if (input.action === 'bot.execute') return { ...auth, allowed: auth.principalType === 'bot' && auth.isPrimary && input.routeEpoch === auth.routeEpoch }; if (input.action === 'private.chat') return { ...auth, allowed: auth.principalType === 'human' && auth.scope === 'private:chat' && input.botId === auth.botId }; if (input.action === 'account.login') return { ...auth, allowed: auth.principalType === 'human' && auth.scope === 'login' }; return { allowed: false, reason: 'unknown_action' }; }
++  authorize(service, input) {
++    const auth = this.introspect(service, input);
++    if (!auth.active) return { allowed: false, reason: 'authorization_inactive' };
++    if (input.action === 'avatar-workshop.upload') {
++      if (service.id !== 'avatar-workshop' || auth.principalType !== 'bot' ||
++          !auth.isPrimary || !Array.isArray(auth.scope) || !auth.scope.includes('bot:execute') ||
++          input.routeEpoch !== auth.routeEpoch) {
++        return { allowed: false, reason: 'authorization_inactive' };
++      }
++      const bot = this.accounts.active(auth.subject, 'bot');
++      const bound = !bot.custody && this.hub.members(bot.id).some(member => {
++        if (member.role !== 'primary') return false;
++        const human = this.store.get('principals', member.human);
++        return human?.kind === 'human' && human.status === 'active';
++      });
++      if (!bound) return { allowed: false, reason: 'human_binding_required' };
++      return { ...auth, allowed: true, action: input.action };
++    }
++    if (input.action === 'bot.execute') return { ...auth, allowed: auth.principalType === 'bot' && auth.isPrimary && input.routeEpoch === auth.routeEpoch };
++    if (input.action === 'private.chat') return { ...auth, allowed: auth.principalType === 'human' && auth.scope === 'private:chat' && input.botId === auth.botId };
++    if (input.action === 'account.login') return { ...auth, allowed: auth.principalType === 'human' && auth.scope === 'login' };
++    return { allowed: false, reason: 'unknown_action' };
++  }
+   events(service, after = 0) { if (!Number.isSafeInteger(after) || after < 0) fail('事件游标不合法'); return this.store.stmt("SELECT * FROM events WHERE seq>? AND (audience='*' OR audience=?) ORDER BY seq LIMIT 100").all(after, service.id).map(r => ({ eventId: r.seq, at: r.at, type: r.type, subject: r.subject, ...JSON.parse(r.data) })); }
+ }
+diff --git a/tests/authorizations.test.mjs b/tests/authorizations.test.mjs
+index b10b8d0..10591f6 100644
+--- a/tests/authorizations.test.mjs
++++ b/tests/authorizations.test.mjs
+@@ -2,10 +2,10 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { generateKeyPair, exportJWK, CompactSign } from 'jose';
+ import { fixture } from './helpers.mjs';
+-async function install(f, actor, bot, installationId) {
++async function install(f, actor, bot, installationId, service = 'starpost') {
+   const { privateKey, publicKey } = await generateKeyPair('EdDSA', { extractable: true });
+-  const p = await f.authz.startPairing({ service: 'starpost', label: '运行端', deviceId: installationId, installationId, publicKey: await exportJWK(publicKey) }, installationId);
+-  const signature = await new CompactSign(Buffer.from(JSON.stringify({ pairingId: p.pairingId, challenge: p.challenge, installationId, service: 'starpost' }))).setProtectedHeader({ alg: 'EdDSA' }).sign(privateKey);
++  const p = await f.authz.startPairing({ service, label: '运行端', deviceId: installationId, installationId, publicKey: await exportJWK(publicKey) }, installationId);
++  const signature = await new CompactSign(Buffer.from(JSON.stringify({ pairingId: p.pairingId, challenge: p.challenge, installationId, service }))).setProtectedHeader({ alg: 'EdDSA' }).sign(privateKey);
+   await f.authz.provePairing({ ...p, signature }); f.authz.approvePairing(actor, { pairingId: p.pairingId, shortCode: p.shortCode, bot }); return f.authz.pollPairing(p);
+ }
+ test('pairing requires deployment signature and exact short code', async () => { const f = fixture(), a = f.human('a'), bot = f.hub.createBot('B', a.id).bot.id; const { publicKey } = await generateKeyPair('EdDSA', { extractable: true }); const p = await f.authz.startPairing({ service: 'starpost', label: 'B', deviceId: 'd', installationId: 'i', publicKey: await exportJWK(publicKey) }, 'local'); assert.throws(() => f.authz.approvePairing(a.id, { pairingId: p.pairingId, shortCode: p.shortCode, bot }), /证明/); await assert.rejects(f.authz.provePairing({ ...p, signature: 'bad' }), /签名/); f.store.close(); });
+@@ -13,3 +13,27 @@ test('member pairs but cannot select primary; fencing invalidates old runtime',
+ test('proof exchange is audience bound, single use, receipt safely recovers lost response', () => { const f = fixture(), a = f.human('a'); const proof = f.authz.createProof(a.id, { service: 'starpost', scope: 'login' }); assert.throws(() => f.authz.exchange(f.services[1], { proof: proof.proof, operationId: 'wrong' })); const result = f.authz.exchange(f.services[0], { proof: proof.proof, operationId: 'op' }); assert.equal(f.authz.exchange(f.services[0], { proof: proof.proof, operationId: 'op' }).accessToken, result.accessToken); assert.throws(() => f.authz.exchange(f.services[0], { proof: proof.proof, operationId: 'new' })); assert.throws(() => f.authz.exchange(f.services[0], { proof: 'different', operationId: 'op' })); f.accounts.revoke(a.id, 'test'); assert.equal(f.authz.introspect(f.services[0], { token: result.accessToken }).active, false); assert.throws(() => f.authz.receipt(f.services[0], 'op')); f.store.close(); });
+ test('participant does not become member; bot target and service scopes cannot be widened', () => { const f = fixture(), a = f.human('a'), b = f.human('b'), x = f.hub.createBot('X', b.id).bot.id, y = f.hub.createBot('Y', b.id).bot.id; const p = f.authz.createProof(a.id, { service: 'starpost', scope: 'private:chat', bot: x }); const g = f.authz.exchange(f.services[0], { proof: p.proof, operationId: 'op' }); assert.equal(f.authz.authorize(f.services[0], { token: g.accessToken, action: 'private.chat', botId: x }).allowed, true); assert.equal(f.authz.authorize(f.services[0], { token: g.accessToken, action: 'private.chat', botId: y }).allowed, false); assert.equal(f.authz.authorize(f.services[0], { token: g.accessToken, action: 'bot.execute', routeEpoch: 0 }).allowed, false); assert.throws(() => f.hub.role(x, a.id)); f.store.close(); });
+ test('human ban preserves independent bot installation but bot freeze denies it', async () => { const f = fixture(), a = f.human('a'), bot = f.hub.createBot('B', a.id).bot.id; const i = await install(f, a.id, bot, 'one'); f.hub.ban('maintainer', a.id, f.DAY, 'test'); assert.equal(f.authz.introspect(f.services[0], { token: i.accessToken }).active, true); f.hub.freeze('maintainer', bot, true, { maintainer: true, reason: 'test' }); assert.equal(f.authz.introspect(f.services[0], { token: i.accessToken }).active, false); f.store.close(); });
++
++test('workshop upload follows the current installation and active primary human', async t => {
++  const f = fixture();
++  t.after(() => f.store.close());
++  const service = { id: 'avatar-workshop', name: 'Workshop' };
++  f.services.push(service);
++  const human = f.human('owner');
++  const bot = f.hub.createBot('B', human.id).bot.id;
++  const i = await install(f, human.id, bot, 'workshop', service.id);
++  const check = (epoch, audience = service) => f.authz.authorize(audience, {
++    token: i.accessToken, action: 'avatar-workshop.upload', routeEpoch: epoch
++  });
++  assert.equal(check(0).allowed, false);
++  f.authz.setPrimary(human.id, bot, service.id + ':workshop', 0);
++  assert.equal(check(1).allowed, true);
++  assert.equal(check(1).action, 'avatar-workshop.upload');
++  assert.equal(check(1).subject, bot);
++  assert.ok(!JSON.stringify(check(1)).includes(human.id));
++  assert.equal(check(0).allowed, false);
++  assert.equal(check(1, f.services[0]).allowed, false);
++  f.hub.ban('maintainer', human.id, f.DAY, 'test');
++  assert.equal(f.authz.introspect(service, { token: i.accessToken }).active, true);
++  assert.deepEqual(check(1), { allowed: false, reason: 'human_binding_required' });
++});

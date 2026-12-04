@@ -23,7 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 from starlette.responses import StreamingResponse
 
-from .db import config_dir, connect, current_user
+from .db import config_dir, connect, current_user, upload_user
 
 router = APIRouter()
 MIB = 1024 * 1024
@@ -336,7 +336,7 @@ def _store_submission(pack_id, request, actor, data, archive, previews):
                 sizes.append(_save_preview(UploadFile(stream, size=logo.file_size), folder / "preview-0.webp"))
     # The credential or primary bot installation can be revoked while a slow body is arriving.
     try:
-        latest = current_user(request)
+        latest = upload_user(request)
     except HTTPException as exc:
         if exc.status_code == 401:
             raise HTTPException(401, "投稿期间授权已失效，请重新登录后提交") from exc
@@ -363,7 +363,7 @@ def _store_submission(pack_id, request, actor, data, archive, previews):
 
 @router.post("/api/packs", status_code=201)
 async def submit(request: Request):
-    actor = await anyio.to_thread.run_sync(current_user, request)
+    actor = await anyio.to_thread.run_sync(upload_user, request)
     if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "multipart/form-data":
         raise HTTPException(415, "请使用 multipart/form-data 上传")
     cap = archive_limit() + 9*PREVIEW_LIMIT + MIB

@@ -23,7 +23,9 @@ handle_path /avatar-workshop/* {
 
 ## 环境与 FFA 认证
 
-生产配置与凭据分别位于 /etc/avatar-workshop/config.env 和 /etc/avatar-workshop/credentials.env，均为 root 所有，权限 0600。用 sudoedit 修改对应文件，然后运行 sudo systemctl restart avatar-workshop。首位管理员的稳定 FFA 主体 ID 通过 WORKSHOP_BOOTSTRAP_SUBJECT 设置。专属 FFA_SERVICE_ID、FFA_SERVICE_SECRET、FFA_CLIENT_ID、FFA_CLIENT_SECRET 的注册流程见同目录 ffa-onboarding.md。请勿把秘密文件纳入发布包。确认状态时请求 /avatar-workshop/api/health，响应中 authConfigured 表示所需字段均已填写。实际 OIDC 回调与 bot 准入仍应分别验证。
+配置与凭据文件分别是 `/etc/avatar-workshop/config.env` 和 `/etc/avatar-workshop/credentials.env`，由 root 以 0600 权限维护。设置 `WORKSHOP_PUBLIC_URL`、`FFA_SERVICE_ID=avatar-workshop` 和 `FFA_SERVICE_SECRET`。设置 `WORKSHOP_BOOTSTRAP_BOT_SUBJECT` 为运营者已经核实、并拥有工坊主端的 Bot。浏览、上传和管理均要使用 Bot 凭据。初始人类管理员的旧主体不应复制到 Bot 设置中。
+
+从 0.1 升级时先备份数据库。首次启动新版会移除旧网页会话、连接码和关联的短期票据；作品、署名以及审核历史保留。先验证受权 Bot 可访问目录和管理台，再验证绑定和未绑定 Bot 的投稿。旧 Hub 可以验证主端身份，但缺少上传授权动作时，所有投稿将暂时关闭。Hub 维护者的补丁和检验步骤见[FFAHub 接入](ffa-onboarding.md)。生产切换应同时安排服务器和 World 升级。
 
 可在 config.env 设置下列媒体上限。MiB 和 KiB 均为二进制单位。
 

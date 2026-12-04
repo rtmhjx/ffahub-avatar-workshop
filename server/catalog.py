@@ -85,6 +85,13 @@ def me(request: Request):
     return {"user":db.identity(request)}
 
 
+@router.get("/me/upload-permission")
+def upload_permission(request: Request):
+    # Advisory only. POST /packs independently validates before receiving and committing files.
+    db.upload_user(request)
+    return {"allowed":True}
+
+
 @router.get("/packs")
 def packs(user: User, q: Annotated[str, Query(max_length=200)]="", world: str="", tag: str="", author: str="",
           sort: Sort="new", period: Period="all", limit: Limit=24, offset: Offset=0):
@@ -205,8 +212,8 @@ def guide(wid: Annotated[str,Path(pattern=r"^[a-z0-9][a-z0-9_.-]{0,99}$")], payl
             owner = prev["ownerId"]
         if not prev or prev["ownerId"] != user["id"] or prev["ownerId"] != owner:
             db.require_admin(c,user)
-        if owner and not c.execute("SELECT 1 FROM users WHERE id=?",(owner,)).fetchone():
-            raise HTTPException(422,"负责人需先使用 FFA 登录工坊")
+        if owner and not c.execute("SELECT 1 FROM users WHERE id=? AND kind='bot'",(owner,)).fetchone():
+            raise HTTPException(422,"负责人需要已登记的 FFAHub Bot")
         c.execute("""INSERT INTO worlds VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
             spec=excluded.spec,workflow=excluded.workflow,owner_id=excluded.owner_id""",
             (wid,payload.name,payload.spec,payload.workflow,owner))
@@ -218,7 +225,7 @@ def guide(wid: Annotated[str,Path(pattern=r"^[a-z0-9][a-z0-9_.-]{0,99}$")], payl
 def users(user: User, q: str="",limit: Limit=24,offset: Offset=0):
     with db.connect() as c:
         db.require_admin(c,user)
-        expr = "FROM users WHERE instr(lower(name||' '||id),lower(?))"
+        expr = "FROM users WHERE kind='bot' AND instr(lower(name||' '||id),lower(?))"
         return {"total":c.execute("SELECT count(*) "+expr,(q,)).fetchone()[0],
                 "items":[dict(r) for r in c.execute("SELECT * "+expr+" ORDER BY role,name,id LIMIT ? OFFSET ?",(q,limit,offset))]}
 
@@ -232,11 +239,11 @@ def set_role(subject: str, payload: Role, user: User):
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         db.require_admin(c,user)
-        target = c.execute("SELECT * FROM users WHERE id=?",(subject,)).fetchone()
+        target = c.execute("SELECT * FROM users WHERE id=? AND kind='bot'",(subject,)).fetchone()
         if not target:
             raise HTTPException(404,"主体尚未在工坊登记")
         if target["role"] == "admin" and payload.role == "member" and c.execute(
-            "SELECT count(*) FROM users WHERE role='admin'").fetchone()[0] <= 1:
+            "SELECT count(*) FROM users WHERE kind='bot' AND role='admin'").fetchone()[0] <= 1:
             raise HTTPException(409,"需保留至少一位管理员")
         c.execute("UPDATE users SET role=? WHERE id=?",(payload.role,subject))
         audit(c,user,"set-role",subject,payload.role)

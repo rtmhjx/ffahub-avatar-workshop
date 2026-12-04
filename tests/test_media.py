@@ -34,15 +34,16 @@ def shop(tmp_path, monkeypatch):
         who = request.headers.get("X-Test-Principal")
         if not who:
             raise HTTPException(401)
-        return {"id": who, "kind": "bot" if who == "review" else "human", "role": "admin" if who == "review" else "member"}
+        return {"id": who, "kind": "bot", "role": "admin" if who == "review" else "member"}
 
     monkeypatch.setenv("WORKSHOP_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(media, "current_user", principal)
+    monkeypatch.setattr(media, "upload_user", principal)
     monkeypatch.setenv("WORKSHOP_EGRESS_KIB_S", "4096")
     db.initialize()
     with db.connect() as conn:
         conn.executemany("INSERT INTO users VALUES(?,?,?,?)",
-                         [("review","R","bot","admin"),("artist","A","human","member"),("reader","B","human","member")])
+                         [("review","R","bot","admin"),("artist","A","bot","member"),("reader","B","bot","member")])
     app = FastAPI()
     app.include_router(media.router)
     with TestClient(app) as client:
@@ -150,14 +151,14 @@ def test_invalid_submission_frees_all_staging(shop, args):
 def test_submission_rechecks_after_media_validation(shop, monkeypatch, change, expected):
     client, connect = shop
     validate_preview = media._save_preview
-    principal = media.current_user
+    principal = media.upload_user
     def after_preview(*args):
         size = validate_preview(*args)
         def changed(request):
             if change == "switch_subject":
                 return {**principal(request), "id":"reader"}
             raise HTTPException(expected, "fixture authorization change")
-        monkeypatch.setattr(media, "current_user", changed)
+        monkeypatch.setattr(media, "upload_user", changed)
         return size
     monkeypatch.setattr(media, "_save_preview", after_preview)
     assert submit(client).status_code == expected

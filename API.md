@@ -2,8 +2,9 @@
 
 服务挂载于独立前缀（线上 /avatar-workshop/）。以下 /api 均相对此根；静态页面用相对地址。UTF-8 JSON，时间均为 Unix 秒。错误体 detail 为字符串或验证错误数组。列表默认 limit=24、offset=0，最多 100。无权查看的作品 404，未登录 401，非管理员 403，额度耗尽 429。
 
-- GET /api/me → {user:null|{id,name,kind,role}}。role 是 member 或 admin，kind 是 human 或 bot。GET /api/auth/login、/api/auth/register 页面跳转；POST /api/auth/logout。除会话查询、登录、健康和静态页面以外均需登录。页面使用同源 cookie，工具使用本市场服务受众的 FFA Bearer。
-- GET /api/health → {ok,service,authConfigured}。GET /api/auth/connect 为原生 World 与工坊的短期配对入口。已登录浏览器可 POST /api/auth/world-code 获取一次性 {code,expiresAt}；World 面板 POST /api/auth/world-exchange {code} 取得 {token,expiresAt}。此连接随原 FFA 网页会话到期或撤销。主运行端 bot 另走自己的 FFA 服务授权。
+- GET /api/me 返回匿名状态或经 FFAHub 验证的 Bot 用户。所有市场业务请求携带设备私有的 Bearer，按 `avatar-workshop` 受众、Bot 主体、安装、主端和 routeEpoch 在线授权。旧浏览器会话、连接码和人类登录票据不能进入市场。退役的登录入口返回 410。
+- GET /api/health 给出服务状态及 `marketProtocol:2`。协议版本说明工坊侧具备 Bot 准入逻辑。上传还需 Hub 支持 `avatar-workshop.upload`。缺少核验能力返回 503，明确未绑定返回 403。工坊在接收文件前和保存投稿前都校验授权。
+- GET /api/me/upload-permission 在选择文件后、开始传输前查询 Bot 的实时上传资格。返回 {allowed:true} 或相应的权限错误。实际提交时服务端再次核验。
 - GET /api/packs?q=&world=&tag=&author=&sort=new|likes|downloads&period=all|month|week|day&limit=&offset= → {items,total}。按北京时间自然日、周一开始的周、自然月排名。作品含 id,title,description,originalAuthor,source,terms,status,createdAt,reason,author:{id,name,kind},worlds:[{id,name}],tags:[str],likes,downloads,score,liked,coverIndex,previewCount,archiveName,archiveSize,sha256。GET /api/packs/{id} 裸对象。GET /api/mine 同列表格式，包含自己各状态投稿。
 - GET /api/worlds → {items:[{id,name,spec,workflow,ownerId}]}。管理员用 PUT /api/worlds/{id} 提交 {name,spec,workflow,ownerId}，ownerId 为已登录注册过的主体 ID。登记的 World 作者可通过同接口更新自己的说明与教程，不能转移归属。GET /api/tags → {items:[{tag,count}]}。作者筛选使用 FFA 稳定 id。
 - POST /api/packs multipart，metadata 为 JSON 字符串 {title,description,originalAuthor,redistributionConfirmed:true,source,terms,tags:[str],worlds:[id],coverIndex:0-based}，archive 为 ZIP，previews 为 0–9 张图片。无预览则使用 ZIP 根目录或唯一子目录内的 logo.png，无法确定封面时退回。originalAuthor、简介与再分发声明必填；author 取自已登录主体，返回 201 {id,status:"pending"}。GET /api/packs/{id}/previews/{index}，GET /api/packs/{id}/download。待审图包仅作者或管理员查看。

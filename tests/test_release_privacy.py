@@ -1,4 +1,5 @@
 import os
+import json
 import re
 import secrets
 import tarfile
@@ -6,7 +7,6 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from server import auth
 from server.app import app
 
 
@@ -29,7 +29,8 @@ def test_frontend_project_and_installable_package():
         for name in files:
             path = Path(directory)/name
             check_asset(path.relative_to(ROOT).as_posix(),path.read_bytes())
-    tgz = ROOT/"dist"/"cortico-world-avatar-workshop-0.1.0.tgz"
+    package = json.loads((ROOT/"package.json").read_text(encoding="utf-8"))
+    tgz = ROOT/"dist"/f"{package['name']}-{package['version']}.tgz"
     if not tgz.exists():
         import pytest
         pytest.skip("先运行 npm run pack:world 以验证发行包")
@@ -50,7 +51,6 @@ def test_operator_secrets_absent_from_pages_errors_urls_and_logs(tmp_path,monkey
     monkeypatch.setenv("FFA_CLIENT_ID","example-web")
     monkeypatch.setenv("WORKSHOP_PUBLIC_URL","https://workshop.example/avatar-workshop")
     monkeypatch.setenv("WORKSHOP_DATA_DIR",str(tmp_path))
-    monkeypatch.setattr(auth,"_metadata",lambda:{"authorization_endpoint":"https://ffahub.net/oidc/auth"})
     with TestClient(app,follow_redirects=False) as http:
         paths=["/","/api/health","/api/me","/api/packs","/api/admin/queue",
                "/api/auth/login","/api/auth/register","/api/auth/connect","/api/auth/callback",

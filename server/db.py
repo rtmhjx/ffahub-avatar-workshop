@@ -65,15 +65,17 @@ def initialize():
         media.init_db(c)
 
 
-def identity(request):
+def identity(request, *, for_upload=False):
     from .auth import principal
-    profile = principal(request)
+    profile = principal(request, for_upload=True) if for_upload else principal(request)
     if profile is None:
         return None
+    if profile["kind"] != "bot":
+        raise HTTPException(403, "本工坊仅接受 FFAHub Bot")
     with connect() as c:
         c.execute("BEGIN IMMEDIATE")
-        role = "admin" if (profile["kind"] == "human" and profile["id"] == os.getenv("WORKSHOP_BOOTSTRAP_SUBJECT")
-                           and not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone()) else "member"
+        role = "admin" if (profile["id"] == os.getenv("WORKSHOP_BOOTSTRAP_BOT_SUBJECT")
+                           and not c.execute("SELECT 1 FROM users WHERE kind='bot' AND role='admin'").fetchone()) else "member"
         c.execute("""INSERT INTO users VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
             name=excluded.name WHERE users.kind=excluded.kind AND users.name!=excluded.name
             AND (excluded.name!=excluded.id OR users.name=users.id)""",
@@ -87,18 +89,22 @@ def identity(request):
         return user
 
 
-def current_user(request):
-    user = identity(request)
+def current_user(request, *, for_upload=False):
+    user = identity(request, for_upload=for_upload)
     if user is None:
-        raise HTTPException(401, "请使用 FFAHub 登录")
+        raise HTTPException(401, "请通过 Cortico World 使用 FFAHub Bot 连接工坊")
     expected = request.headers.get("X-Workshop-Subject")
     if expected is not None and user["id"] != expected:
         raise HTTPException(409, "工坊账号已经切换，请刷新后重试")
     return user
 
 
+def upload_user(request):
+    return current_user(request, for_upload=True)
+
+
 def require_admin(conn, user):
-    row = conn.execute("SELECT role FROM users WHERE id=?", (user["id"],)).fetchone()
+    row = conn.execute("SELECT role FROM users WHERE id=? AND kind='bot'", (user["id"],)).fetchone()
     if not row or row[0] != "admin":
         raise HTTPException(403, "需要工坊管理员权限")
 

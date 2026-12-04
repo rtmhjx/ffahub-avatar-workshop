@@ -35,8 +35,9 @@ export function botPairing(request = call) {
       const flow=pending, result=await request('/poll',flow.proof);
       if (result.status !== 'approved') throw Error('FFA Hub 正在等待 Bot 成员确认');
       if (result.issuer !== 'https://ffahub.net' || result.audience !== service || result.installationId !== flow.public.installationId ||
+          typeof result.subject!=='string' || !/^ffa_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(result.subject) ||
           typeof result.accessToken !== 'string' || !/^[A-Za-z0-9_-]{8,2048}$/.test(result.accessToken)) throw Error('Bot 配对身份不匹配');
-      await save(result.accessToken);
+      await save(result.accessToken,result.subject);
       if (pending===flow) pending=undefined;
       return {bound:true};
     },
