@@ -1,0 +1,135 @@
+{
+  "baselineVersion": "FFA-REGRESSION-1.0",
+  "project": {
+    "service": "avatar-workshop",
+    "version": "0.1.0",
+    "commit": "29fcad521a687b412c28ab6058b5f2d5ef9e1b18"
+  },
+  "environment": {
+    "type": "isolated",
+    "target": "Loopback FFA Hub HTTP server (6f3789e72fa3f6aeba67fd8385013c401e7d628d), isolated SQLite and in-process FastAPI ASGI at /avatar-workshop/"
+  },
+  "testedAt": "2026-12-04T14:33:32Z",
+  "capabilities": {
+    "humanLogin": true,
+    "botRuntime": true,
+    "multiBusiness": false,
+    "privateConversations": false,
+    "clientStorage": true,
+    "migration": false
+  },
+  "checks": [
+    {
+      "id": "AUTH-01",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py::HubProtocolTest::test_browser_grants_and_immediate_revocation / check_private_submissions 校验两个主体的认证回包、投稿落库、作者记录和自报查询字段。",
+      "reason": ""
+    },
+    {
+      "id": "AUTH-02",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py::HubProtocolTest::test_browser_grants_and_immediate_revocation / check_callback_boundaries：实际回调验证签名、issuer、audience、过期、不可用 access、主体类型；仅自报主体不能访问队列，人类授权不能执行 bot.execute，失败后无新会话。",
+      "reason": ""
+    },
+    {
+      "id": "DATA-01",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py::HubProtocolTest::test_browser_grants_and_immediate_revocation / check_private_submissions：同邮箱及同昵称的两名投稿人双向验证列表、搜索、详情、预览、归档、评论、点赞、分页及待审数据归属。校验拒绝后无下载/点赞/评论数据。",
+      "reason": ""
+    },
+    {
+      "id": "DATA-02",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py 跨服务受众拒绝及相同邮箱不同主体隔离；test/world.test.mjs 针对两个市场的相同主体和同名投稿目录验证读取与提交的边界；不同市场独立储存绑定，跳转不发送 Bearer，旧请求回执按当前市场与主体重新判定。",
+      "reason": ""
+    },
+    {
+      "id": "AUTH-03",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py::HubProtocolTest::test_browser_grants_and_immediate_revocation：测试真实封禁、解封、服务级撤权、会话撤销和本地退出。封禁后再次读写拒绝，解封不复活旧授权。2026-12-04 UTC 13:59:12.196→12.277、13:59:12.492→12.562 分别为封禁/服务撤权确认后首次拒绝读。tests/test_media.py::test_submission_rechecks_after_media_validation 验证在途写入撤权后释放文件和预留。",
+      "reason": ""
+    },
+    {
+      "id": "AUTH-04",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py::HubProtocolTest::test_browser_grants_and_immediate_revocation 在真实登录会话故障注入，覆盖 Hub 连接中断、超时及无效 JSON 对象；验证受保护操作返回 503、恢复后实时认证且未提拔 bot。",
+      "reason": ""
+    },
+    {
+      "id": "LEAK-01",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_release_privacy.py 两项扫描工坊源码、web、最终 tgz、HTTP 回调/错误与日志、World 工具描述。工坊部署禁用 Uvicorn 访问日志。tests/test_ffa_protocol.py + test/panel.test.mjs 覆盖跨账号私有数据。仅在指定协议通道传递授权数据，报告不含实际秘密。",
+      "reason": ""
+    },
+    {
+      "id": "OPS-01",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "deploy/ops-evidence.md；deploy/ops_drill.py Ubuntu/systemd 隔离演练；SQLite 和私有媒体备份恢复后原稿/评论/赞保留，升级后写入新稿，注入启动故障后自动回退原服务定义及上一代码，恢复健康 HTTP 200，前后稿件 SHA 与反馈均保留。tests/test_release_privacy.py 验证发布包无状态和密钥。",
+      "reason": ""
+    },
+    {
+      "id": "OIDC-01",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py::HubProtocolTest::test_browser_grants_and_immediate_revocation / check_callback_boundaries：真实 S256 流程、缺失 challenge、错 verifier、未登记回调、缺失/错 state、错 nonce、跨源确认拒绝；同一浏览器切换两名 Hub 人类后身份独立、旧 World 凭证失效。",
+      "reason": ""
+    },
+    {
+      "id": "OIDC-02",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_ffa_protocol.py::HubProtocolTest::test_browser_grants_and_immediate_revocation：合规授权码兑换后直接请求真实 Hub /token 再兑换失败；令隔离 Hub 中未兑换码到期后失败；检查回调无 token。市场配对码测试到期、重发与并发单次兑换。项目没有手机授权回调或多业务选号票据。",
+      "reason": ""
+    },
+    {
+      "id": "BIZ-01",
+      "status": "not_applicable",
+      "method": "automated",
+      "evidence": "",
+      "reason": "本项目每个 FFA 主体只有一个工坊身份。"
+    },
+    {
+      "id": "BOT-01",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/ffa_fixture.mjs、tests/test_ffa_protocol.py：真实 FFA 配对要求 Ed25519 签名与短码，错安装、挑战、设备密钥及过期配对不能领取；安装凭证被拒用于认领/邀请/冻结/恢复。test/world.test.mjs 覆盖实际 World 签名与服务受众。",
+      "reason": ""
+    },
+    {
+      "id": "BOT-02",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/ffa_fixture.mjs、tests/test_ffa_protocol.py：普通成员不能设主端；真实主端切换与 routeEpoch fence 拒绝旧端及旧版本，认可新端。tests/test_media.py 验证在途写入撤权回收、相同业务键并发与跨请求重放；tests/test_catalog.py 验证评论幂等。",
+      "reason": ""
+    },
+    {
+      "id": "PRIVATE-01",
+      "status": "not_applicable",
+      "method": "automated",
+      "evidence": "",
+      "reason": "工坊无共管私人会话或私聊历史。待审文件的 ACL 由 DATA-01 检查。"
+    },
+    {
+      "id": "CLIENT-01",
+      "status": "pass",
+      "method": "automated",
+      "evidence": "tests/test_web_sessions.py::test_cross_tab_account_switch 在 Chrome 检验 A→B→A 后 A 的待审作品与 B 的未提交草稿按账号清除，真实返回后延迟投递的 A 列表不能渲染到 B。test/panel.test.mjs 与 test/world.test.mjs 验证原生面板列表和预览回执、主体和市场分区的本地私有投稿目录。持久安装按用户显式操作保存已公开素材。",
+      "reason": ""
+    },
+    {
+      "id": "MIGRATE-01",
+      "status": "not_applicable",
+      "method": "automated",
+      "evidence": "",
+      "reason": "独立市场首次建设，无旧业务账号迁移或合并入口。"
+    }
+  ]
+}

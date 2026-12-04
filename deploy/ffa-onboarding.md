@@ -53,6 +53,10 @@ python -m unittest discover -s tests -p test_ffa_protocol.py -v
 
 首次申请表要求勾选接入规范，并填写项目名称、GitHub、npm 和说明。线上开发者中心与申请代码未要求上传报告文件。FFA 规范另外要求首次接入及发布前完成适用用例，管理员结合目标版本、源码和 CI 证据进行验收。[回归规范](https://8.148.13.225:8443/regression-guide.md) · [官方模板](https://8.148.13.225:8443/regression-report-template.json) · [官方检查器](https://8.148.13.225:8443/check-regression-report.mjs)
 
+[FFA 回归报告](ffa-regression-report.json) 的受测对象为 [0.1.0 源码 29fcad52](https://github.com/rtmhjx/ffahub-avatar-workshop/tree/29fcad521a687b412c28ab6058b5f2d5ef9e1b18)。报告提交只补入证据文件及其引用。公开源码保留了被测服务、Web 前端、World、测试、依赖清单、安装脚本和独立服务单元。发布时移除了单台服务器使用的远程上传和反向代理修改脚本，并将其操作说明换成可自托管的配置示例。FFA 接入说明省略了运维者账号信息。
+
+重新从该源码提交构建的 World 安装包 SHA-256 为 `f3a0abe101e2a496341771339421b8a07f2e94e3aab2c97062b768a304eadaac`，与原受测发行包一致。公开副本在 Windows 上重跑了 Python 全套 20 项及 7 个子测试、Node 8 项，启用 FFA Hub 源码、桌宠扫描、DOM 面板及浏览器联调。Linux/systemd 的备份恢复与故障回滚结果沿用相同安装脚本的[隔离演练记录](ops-evidence.md)。
+
 回归报告覆盖官方模板中的 16 项，其中 13 项适用。正式报告按版本与受测源码提交编号保存，部署演练记录见 [OPS-01](ops-evidence.md)。生产接入结果由 Hub 审核方确认。
 
 其中网页切号使用 Chrome、Playwright 和实际工坊 FastAPI 验证。配置 `WORKSHOP_TEST_BROWSER` 为本机 Chrome 或 Edge 可执行文件后，运行 `python -m pytest -q tests/test_web_sessions.py` 可复查两名主体的待审列表、未提交草稿和迟到响应隔离。
