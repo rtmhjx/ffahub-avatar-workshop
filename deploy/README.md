@@ -4,10 +4,10 @@
 
 ## 发布
 
-在服务器取得本项目源码，将每次部署指定为唯一版本。以 root 在源码根目录运行下列命令。
+候选版先在独立服务器或虚拟机验收。确认 Hub 已支持工坊投稿核验，并已备份 0.1 的数据后，才安排生产切换。每次部署需要使用唯一版本名。下面是独立验收服务器的示例命令，以 root 在源码根目录运行。
 
 ```bash
-bash deploy/install.sh 0.1.0-initial
+bash deploy/install.sh 0.2.0-rc.1-staging
 ```
 
 脚本依据 Python 解释器和 `requirements.txt` 创建独立虚拟环境，并保存实际安装的依赖版本。每个版本位于 `/opt/avatar-workshop/releases/`，通过导入检查后切换 `current` 并重启 `avatar-workshop.service`。回环健康检查失败时，自动恢复前一版本及服务单元。SQLite 与私有媒体存储于 `/var/lib/avatar-workshop/`。配置与数据跨版本保留。
