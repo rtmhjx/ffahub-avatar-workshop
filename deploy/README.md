@@ -35,7 +35,7 @@ handle_path /avatar-workshop/* {
 | WORKSHOP_UPLOADS_PER_DAY | 10 | 单个身份在过去 24 小时的投稿次数 |
 | WORKSHOP_STORAGE_MIB | 16384 | 库存媒体总量，含进行中投稿的预留空间 |
 | WORKSHOP_DISK_RESERVE_MIB | 512 | 上传时须保留的可用空间 |
-| WORKSHOP_DOWNLOADS_PER_DAY | 8 | 每个身份的每日归档请求次数，审核员核验他人待审稿免配额 |
+| WORKSHOP_DOWNLOADS_PER_DAY | 8 | 每个身份的每日归档请求次数，线上 0.1 审核员下载待审稿也计入配额 |
 | WORKSHOP_USER_DAILY_MIB | 4096 | 每个身份每日媒体流量，预览和归档累计 |
 | WORKSHOP_SITE_DAILY_MIB | 16384 | 全站每日媒体流量 |
 | WORKSHOP_STREAM_SLOTS | 16 | 全站同时进行的媒体读取 |
