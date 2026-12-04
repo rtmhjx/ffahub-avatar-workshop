@@ -1,4 +1,4 @@
-import { createHash,createHmac,randomBytes } from 'node:crypto';
+import { createHash,createHmac,randomBytes,randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { install, MAX_ARCHIVE, profile, slug, submission } from './files.mjs';
@@ -8,6 +8,16 @@ import { binary,transfers } from './transfers.mjs';
 
 const id = 'avatar-workshop';
 const label = '形象包工坊';
+import {WORKSHOP_TERMS_VERSION, WORKSHOP_TERMS_TEXT} from './panel.mjs';
+export const termsVersion = WORKSHOP_TERMS_VERSION;
+const termsSha256 = createHash('sha256').update(WORKSHOP_TERMS_TEXT).digest('hex');
+function consent(value) {
+  if(value?.termsAccepted!==true || value.termsVersion!==termsVersion || value.redistributionConfirmed!==true)
+    throw Error('请在投稿面板亲自阅读并同意当前投稿协议，另行确认拥有再分发权');
+  if(value.termsSha256!==undefined && value.termsSha256!==termsSha256)
+    throw Error('投稿协议校验值无效');
+  return {termsAccepted:true,termsVersion,redistributionConfirmed:true,termsSha256};
+}
 const defaultMarket = 'https://8.137.59.209/avatar-workshop/';
 const MiB = 1024 ** 2;
 const describe = JSON.parse(readFileSync(new URL('../describe.json', import.meta.url),'utf8'));
@@ -80,6 +90,8 @@ async function client(ctx, signal, observe) {
     // A legacy server accepted uploads without a Hub-verified human binding.
     // Both the native panel and the model pass through this compatibility gate.
     if(path==='packs' && body) {
+      const meta=JSON.parse(body.get('metadata'));
+      body.set('metadata',JSON.stringify({...meta,...consent(meta)}));
       await uploadVersion();
     }
     const data=JSON.parse(await bounded(await get(path,body,key,method,extraSignal),2*MiB));
@@ -90,6 +102,7 @@ async function client(ctx, signal, observe) {
   async function uploadVersion() {
     const health=await json('health');
     if(health.marketProtocol!==2)throw Error('此市场服务版本尚不支持受人类绑定核验保护的投稿，请先升级市场。');
+    if(health.termsVersion!==termsVersion)throw Error('工坊与 World 的投稿协议版本不一致，请更新后重新阅读并确认');
   }
   async function uploadPermission() {
     await uploadVersion();
@@ -146,7 +159,7 @@ const fields = {
   marketUrl:{type:'string', title:'公益工坊地址',description:'保留服务根路径，例如 https://example.org/avatar-workshop/。'},
   browseEnabled:{type:'boolean',title:'搜索、阅读与预览图传输'},
   installEnabled:{type:'boolean',title:'允许安装已审核的形象包','x-warning':true,description:'授权模型将已审核包写入配置的本机形象库。desktop-pet 形象包含在桌宠沙箱运行的 JavaScript。'},
-  submitEnabled:{type:'boolean',title:'允许从投稿目录上传',description:'仅上传指定投稿目录中的成品和预览图。'},
+  submitEnabled:{type:'boolean',title:'允许模型准备投稿草稿',description:'仅从指定投稿目录打包。每份草稿需由用户在原生面板确认协议与再分发权后送审。'},
   figuresDir:{type:'string',title:'桌宠形象库路径',description:'默认使用当前部署数据目录中的 figures/。','x-path':{kind:'directory'}},
   installProfiles:{type:'string',title:'其他 World 的安装目录',description:'JSON 对象，按 World ID 填写 directory（本机绝对路径）和 marker（包根标志文件名）。仅适用于每包一个子目录的资料库。'},
   outboxDir:{type:'string',title:'投稿根目录',description:'默认 avatar-workshop/outbox/。自建市场按服务地址分目录，各市场内按 FFA 主体 ID 分目录。面板会显示当前身份的完整投稿目录。','x-path':{kind:'directory'}},
@@ -155,11 +168,12 @@ export default {
   id,label,defaults,describe,
   create(ctx) {
     let bot=botPairing(),scope=new AbortController(),generation=0,previous,verifiedBot;
-    const scopeKey=randomBytes(32), files=transfers();
+    const scopeKey=randomBytes(32), files=transfers(), drafts=new Map();
+    const outbox=()=>ctx.cfg.outboxDir || join(ctx.dataDir,id,'outbox');
     function invalidate() {
       scope.abort(Error('工坊身份或地址已变更，请重新操作'));
       scope=new AbortController(); generation++; verifiedBot=undefined; bot=botPairing();
-      return files.clear();
+      drafts.clear();return files.clear();
     }
     function current() {
       const base=marketUrl(ctx.cfg.marketUrl), token=credential(ctx,base);
@@ -183,6 +197,58 @@ export default {
       }
       verifiedBot=api.user.id;
       return api;
+    }
+    // Store only a work summary and digest. No lasting authorization is saved,
+    // and none of the model tools exposes the panel's confirmation method.
+    async function prepareDraft(api,folder,signal) {
+      await api.uploadPermission();
+      const root=outbox();
+      const {form,key}=await submission(root,folder,signal,api.user.id,marketFolders(api.base));
+      api.checkCurrent();
+      if(ctx.cfg.submitEnabled!==true || outbox()!==root)throw Error('投稿工具设置已更改');
+      const prior=[...drafts.values()].find(d=>d.item.folder===folder);
+      if(prior?.busy)throw Error('此草稿正在提交，请勿修改');
+      if(!prior && drafts.size>=8)throw Error('请先在投稿面板处理现有草稿');
+      if(!prior || prior.root!==root || prior.item.sha256!==key) {
+        if(prior)drafts.delete(prior.item.draftId);
+        const draftId=randomUUID(),archive=form.get('archive');
+        drafts.set(draftId,{root,scope:current(),owner:api.user.id,item:{
+          draftId,folder,sha256:key,metadata:JSON.parse(form.get('metadata')),termsVersion,
+          archiveName:archive.name,archiveSize:archive.size,previewCount:form.getAll('previews').length,
+          createdAt:Math.floor(Date.now()/1000)
+        }});
+      }
+      return JSON.stringify({status:'awaiting_confirmation',folder,sha256:key,
+        message:'本机草稿已备妥，尚未上传。请使用者在形象包工坊的「我要投稿」查看这份作品，亲自确认投稿协议与再分发权，再点击送审。'});
+    }
+    async function draftAction(api,method,scopeId,draftId,approval) {
+      const belongs=d=>d?.scope===scopeId && d.owner===api.user.id;
+      if(method==='draftList')return {items:[...drafts.values()].filter(belongs).map(d=>structuredClone(d.item))};
+      const draft=drafts.get(draftId);
+      if(!belongs(draft))throw Error('草稿已失效，请重新准备');
+      if(draft.busy)throw Error('此草稿正在提交');
+      if(method==='draftDiscard'){drafts.delete(draftId);return {ok:true};}
+      const agreed=consent(approval);
+      if(approval.sha256!==draft.item.sha256)throw Error('待确认草稿与当前作品不符');
+      const checkSource=()=>{
+        api.checkCurrent();
+        if(ctx.cfg.submitEnabled!==true || outbox()!==draft.root)throw Error('投稿工具已关闭或目录已更改');
+      };
+      draft.busy=true;
+      try {
+        checkSource();await api.uploadPermission();
+        const {form,key}=await submission(draft.root,draft.item.folder,scope.signal,api.user.id,marketFolders(api.base));
+        checkSource();
+        if(key!==draft.item.sha256) {
+          drafts.delete(draftId);
+          throw Error('本机文件或作品资料已变更，请重新准备草稿并再次确认');
+        }
+        // Send the immutable Blob bytes just hashed. The work folder can no
+        // longer change the confirmed request, even if it changes during POST.
+        form.set('metadata',JSON.stringify({...JSON.parse(form.get('metadata')),...agreed}));
+        const result=await api.json('packs',form,termsVersion+':'+key);
+        drafts.delete(draftId);return result;
+      } finally {draft.busy=false;}
     }
     return {
       id,envPromptVars:()=>null,
@@ -220,7 +286,7 @@ export default {
             verify(args[0]);
             if(method==='botUnbind'){await bind(url,'disconnected');return {bound:false};}
             if(method==='transferEnd')return files.end(scopeId,args[1]);
-            if(!['marketAction','preview','fileStart','filePart','uploadStart','uploadPart','uploadFinish'].includes(method))throw Error('未知的操作');
+            if(!['draftList','draftSubmit','draftDiscard','marketAction','preview','fileStart','filePart','uploadStart','uploadPart','uploadFinish'].includes(method))throw Error('未知的操作');
             // Chunk IPC transfers can be large. Reuse the associated transaction's
             // locally fenced scope, while every network mutation verifies the Bot.
             if(method==='uploadPart') {
@@ -228,10 +294,11 @@ export default {
               const result=await files[method](local,scopeId,...args.slice(1));
               verify(scopeId);return result;
             }
-            const api=await requestClient(method==='fileStart'?undefined:AbortSignal.timeout(method==='uploadFinish'?3600000:120000));
+            const api=await requestClient(method==='fileStart'?undefined:AbortSignal.timeout(['uploadFinish','draftSubmit'].includes(method)?3600000:120000));
             verify(scopeId);
             let result;
-            if(method==='uploadStart')await api.uploadPermission();
+            if(method==='uploadStart'){await api.uploadPermission();consent(args[1]?.metadata);}
+            if(method==='draftList'||method==='draftSubmit'||method==='draftDiscard')result=await draftAction(api,method,scopeId,args[1],args[2]);
             if(method==='marketAction')result=await marketAction(api,args[1],args[2]);
             if(method==='preview'){const img=await preview(api,args[1],args[2]);result=binary(img.bytes,img.mime);}
             if(method==='fileStart'||method==='filePart'||method==='uploadStart'||method==='uploadFinish')result=await files[method](api,scopeId,...args.slice(1));
@@ -245,14 +312,7 @@ export default {
             if (ctx.cfg[flag[spec.name]] !== true) throw Error('该工具已关闭');
             const api = await requestClient(signal);
             if (spec.name === 'workshop_browse') return browse(api,args);
-            if (spec.name === 'workshop_submit') {
-              await api.uploadPermission();
-              const me = {user:api.user};
-              const root=ctx.cfg.outboxDir || join(ctx.dataDir,id,'outbox');
-              const {form,key} = await submission(root,args.folder,signal,me.user.id,marketFolders(api.base));
-              await api.checkCurrent();
-              return JSON.stringify(await api.json('packs',form,key));
-            }
+            if (spec.name === 'workshop_submit') return prepareDraft(api,args.folder,signal);
             const packId = slug(args.packId), world = slug(args.world);
             const config = profile(ctx,world);
             const pack = await api.json('packs/' + packId);

@@ -1,13 +1,330 @@
 /* Cortico / Coopanion World market panel — native, self-contained ES module. */
+export const WORKSHOP_TERMS_VERSION = "2026-12-05.1";
+export const WORKSHOP_TERMS_TEXT =
+  "公益形象包工坊投稿协议与风险提示\n\n请特别阅读授权范围、侵权赔偿和平台责任。请有权决定发布本件作品的人亲自核对资料和文件，逐件勾选同意。如使用 Bot，请由实际决定投稿的人或其有权代表的组织承担上传者义务。Bot 的绑定或工具自动打包不能代替本人确认。依法需要监护人同意的，请先取得同意。\n\n一、免费与非营利\n工坊为用户提供文件存储、审核、展示与下载服务，按非营利原则运营。发布及下载免费，平台不收取佣金。作品的权利仍归各权利人所有。免费、公益、公开可见、注明出处或通过审核，均不能代替必要的授权。\n\n二、逐件填写与核对\n上传者应如实标明原作者、来源、适配 World 和使用许可。写清是否允许商用、修改、二次分发，以及署名方式、其他限制和第三方素材的单独条款。转载或改编须注明授权依据，保留可核验的证明。核对模型、贴图、预览图、字体、音乐、代码、人物肖像、声音及商标。依法标识生成合成内容。禁止提交侵权、违法、恶意程序、账号密钥或未经允许的个人信息。权利不清、材料互相冲突或无权公开下载的作品请勿投稿。\n\n三、有限授权\n上传者确认有权向工坊授予非独占、免费的许可，仅为本服务存储和备份、审核、制作预览、展示、通过网络提供下载，并按作品许可供用户使用。上传者可请求停止分发。工坊可依法保留必要的审核和争议证据。下载者须遵守作品及第三方许可，超出许可范围的使用须另获授权。\n\n四、上传者责任\n上传者对自己提交的文件、权利声明、许可范围和发布行为负责。因其违法、侵权、虚假声明或违约造成损害，应依法停止侵害、配合处理，并承担可归责于其行为的赔偿及合理维权费用。依法应承担的行政、刑事责任由有权机关认定。平台或其他人对自身行为依法承担相应责任。\n\n五、审核范围与风险\n审核不能保证权属、兼容性或代码安全。安装前请核对来源、权限和目标 World，备份重要数据。平台可依法拒绝发布、暂停下载或下架。平台仍须履行依法应尽的通知处理和侵权防范义务。本协议不排除人身损害责任、故意或重大过失造成财产损失的责任，以及其他依法不得免除的责任。\n\n六、侵权通知与申诉\n权利人或其代理人可发邮件至 rtmhjx@gmail.com，注明作品编号或链接、争议内容、真实身份和联系方式，并附权属及侵权初步证据。上传者申诉、下架请求或条款咨询也可使用此邮箱。请勿在公开页面上传身份证件、住址或未公开的授权材料。平台将依法及时采取必要措施并转送通知。上传者可提交附真实身份和初步证据的不侵权声明，平台依法转送并处理恢复事宜。错误通知造成损害的，通知人依法承担责任。\n\n七、同意记录\n工坊为核验授权及处理争议，保存本次投稿账号、作品编号、同意时间、协议版本及原文校验值。公开署名以作品页为准。对条款有疑问，可在提交前请求运营者说明。更新后的协议适用于此后确认的投稿。\n";
+
 const PANEL_CSS = `
-.cw{--ink:#24352f;--muted:#69766e;--paper:#f7f4ed;--card:#fffdf8;--line:#e5dfd3;--green:#315d4d;--soft:#dce8dc;--peach:#e8a48a;--red:#a94e45;display:block;color:var(--ink);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-.cw *{box-sizing:border-box}.cw button,.cw input,.cw select,.cw textarea{font:inherit}.cw button{cursor:pointer}.cw button:disabled{opacity:.5;cursor:not-allowed}
-.cw{background:var(--paper);border:1px solid var(--line);border-radius:18px;overflow:hidden;min-height:420px}.top{display:flex;align-items:center;gap:14px;padding:12px 18px;background:#fffdf8;border-bottom:1px solid var(--line);flex-wrap:wrap}.brand{display:flex;align-items:center;gap:9px;min-width:175px}.brand svg{width:34px;height:34px}.brand b{font:600 18px Georgia,serif;display:block;line-height:1.1}.brand small{font-size:10px;letter-spacing:.08em;color:var(--muted)}.nav{display:flex;gap:4px;flex:1;flex-wrap:wrap}.nav button,.tab{border:0;background:none;color:#56635b;padding:7px 10px;border-radius:99px;font-size:12px}.nav [aria-current=true],.tab[aria-current=true]{background:var(--soft);color:var(--green);font-weight:700}.identity{margin-left:auto;color:var(--muted);font-size:11px}.main{padding:18px;min-height:340px}.footer{padding:12px 18px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap}.hero{display:grid;grid-template-columns:1fr .8fr;gap:18px;align-items:center;padding:18px 4px 25px}.eyebrow{font-size:10px;letter-spacing:.16em;color:#9a7451;font-weight:800}.hero h1{font:500 clamp(32px,5vw,52px)/1.08 Georgia,serif;letter-spacing:-.04em;margin:10px 0 14px}.hero h1 em{font-style:normal;color:var(--green)}.hero p{color:var(--muted);max-width:500px}.art{width:100%;max-height:270px;object-fit:contain}.head{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 16px}.head h2{font:500 clamp(25px,3vw,34px)/1.2 Georgia,serif;margin:4px 0}.head p{font-size:12px;color:var(--muted);margin:0}.btn{border:1px solid transparent;border-radius:99px;padding:8px 14px;font-size:12px;font-weight:700;background:var(--green);color:white}.btn.alt{background:#fffdf8;border-color:var(--line);color:var(--ink)}.btn.peach{background:var(--peach);color:#332d29}.btn.danger{background:#f5e2de;color:#8e3932;border-color:#ebc9c2}.btn.sm{padding:5px 9px;font-size:11px}.link{border:0;background:none;color:var(--green);font-weight:700;font-size:12px;padding:4px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.toolbar{display:grid;grid-template-columns:1.5fr repeat(3,minmax(100px,1fr));gap:8px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:13px}.field{display:flex;flex-direction:column;gap:5px;min-width:0}.field label{font-size:11px;color:var(--muted);font-weight:700}.field input,.field select,.field textarea{width:100%;min-width:0;border:1px solid #ded8cd;border-radius:9px;background:#fffefa;color:var(--ink);padding:8px 10px;outline:none}.field textarea{min-height:80px;resize:vertical}.field input:focus,.field select:focus,.field textarea:focus{border-color:#72927f;box-shadow:0 0 0 3px #5381641f}.help{font-size:10px;color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.card,.panel,.world,.form{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-width:0}.cover{width:100%;aspect-ratio:1.5;background:#e8e3d8;display:grid;place-items:center;border:0;padding:0;overflow:hidden}.cover img{width:100%;height:100%;object-fit:cover}.cardbody{padding:11px}.card h3{font-size:14px;margin:0 0 5px}.card p{font-size:11px;color:var(--muted);margin:0 0 9px;min-height:32px}.meta{font-size:10px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.chips{display:flex;gap:5px;flex-wrap:wrap;margin:0 0 8px}.chip{border:1px solid var(--line);background:#fffdf8;border-radius:99px;padding:3px 8px;color:#66746b;font-size:10px}.chip[data-filter]{cursor:pointer}.empty,.error,.loading{padding:28px 14px;text-align:center;border:1px dashed #d8d0c2;border-radius:14px;background:#fffdf899;color:var(--muted);font-size:12px}.empty b{display:block;font:500 21px Georgia,serif;color:var(--ink)}.error{border-color:#e5bdb5;color:#8e3932;background:#fff6f4}.loading:before{content:"";display:block;width:21px;height:21px;border:3px solid #dfe5dc;border-top-color:var(--green);border-radius:50%;margin:0 auto 8px;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.pager{display:flex;justify-content:center;align-items:center;gap:10px;padding:16px;color:var(--muted);font-size:11px}.layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(210px,.7fr);gap:12px}.panel{padding:14px}.mt{margin-top:10px}.panel h3{font-size:14px;margin:0 0 10px}.detailcover{aspect-ratio:16/9;background:#eee8dc;border-radius:10px;overflow:hidden}.detailcover img{width:100%;height:100%;object-fit:contain}.thumbs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:8px 0}.thumb{border:2px solid transparent;padding:0;aspect-ratio:1;border-radius:8px;overflow:hidden}.thumb.active{border-color:var(--peach)}.thumb img{width:100%;height:100%;object-fit:cover}.title{font:500 29px/1.2 Georgia,serif;margin:12px 0 6px}.desc{white-space:pre-wrap;overflow-wrap:anywhere;color:#59675e;font-size:13px}.kv{font-size:11px;color:var(--muted);margin:6px 0;overflow-wrap:anywhere}.kv b{color:var(--ink)}.comment{border-bottom:1px solid var(--line);padding:9px 0}.comment:last-child{border:0}.commenthead{display:flex;justify-content:space-between;font-size:11px;gap:8px}.commentbody{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:5px 0}.replies{margin-left:12px;border-left:2px solid #e8dfd0;padding-left:8px}.status{font-size:10px;border-radius:99px;padding:3px 8px;background:#eee9df}.pending{background:#f5e9cc;color:#85632c}.approved{background:#dce8dc;color:#315d4d}.rejected,.deleted{background:#f4dfda;color:#95443c}.form{padding:15px;max-width:850px}.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:11px}.span{grid-column:1/-1}.upload{border:1px dashed #cfc6b8;border-radius:11px;padding:11px;background:#faf7f0}.filelist{display:grid;gap:6px;margin-top:8px}.file{display:flex;align-items:center;gap:8px;background:#fffdf8;border:1px solid var(--line);border-radius:8px;padding:6px;font-size:10px}.file img{width:40px;height:40px;object-fit:cover;border-radius:5px}.file span{flex:1;min-width:0;overflow-wrap:anywhere}.file button{border:0;background:none;color:var(--red)}.worlds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.world{padding:13px}.world h3{font:500 20px Georgia,serif;margin:4px 0}.world p{font-size:11px;color:var(--muted);white-space:pre-wrap}.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px;border:1px solid var(--line);border-radius:11px;background:var(--card);margin-bottom:8px}.rowmain{min-width:0;flex:1}.rowmain b{display:block;font-size:12px}.rowmain small{font-size:10px;color:var(--muted)}.tabs{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:12px}.quote{border-left:3px solid var(--peach);padding:7px 10px;color:var(--muted);font-size:11px;margin:8px 0}.progress{height:7px;background:#e7e1d7;border-radius:9px;overflow:hidden}.progress i{display:block;height:100%;width:0;background:var(--green)}.inlineerror{font-size:11px;color:var(--red)}
-@media(max-width:740px){.main{padding:13px}.top{padding:10px 13px}.brand{min-width:0}.brand b{font-size:16px}.nav{order:3;flex-basis:100%;overflow-x:auto;flex-wrap:nowrap}.nav button{white-space:nowrap}.hero{grid-template-columns:1fr;padding:10px 2px 18px}.art{order:-1;max-height:175px}.hero h1{font-size:38px}.toolbar{grid-template-columns:1fr 1fr}.toolbar .field:first-child{grid-column:1/-1}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cardbody{padding:9px}.card h3{font-size:12px}.card p{font-size:10px;min-height:42px}.layout{grid-template-columns:1fr}.worlds{grid-template-columns:1fr}.formgrid{grid-template-columns:1fr}.span{grid-column:auto}.title{font-size:25px}.replies{margin-left:6px;padding-left:6px}}
-@media(max-width:390px){.grid{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr}.toolbar .field:first-child{grid-column:auto}}
+.cw .cw-terms,.cw .cw-terms-page{background:var(--cw-soft);border:1px solid var(--cw-line);border-radius:var(--cw-r);padding:12px}
+.cw .cw-terms summary{cursor:pointer;color:var(--cw-ink);font-weight:650}
+.cw .cw-terms article,.cw .cw-terms-page article{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cw-ink);font-size:14px;line-height:1.8;margin-top:10px}
+.cw .cw-agree-row{display:flex;align-items:flex-start;gap:10px;padding:12px 2px;color:var(--cw-ink);cursor:pointer}
+.cw .cw-agree-row input{flex:none;width:17px;height:17px;accent-color:var(--cw-accent)}
+.cw .cw-agree-row small{display:block;color:var(--cw-muted);font-size:12px}
+.cw-terms article{max-height:22rem;overflow:auto}
+.terms-risk{border-left:3px solid var(--cw-accent);padding-left:10px;margin:12px 0 0}
+.cw-prepared{margin-bottom:14px;max-width:850px}
+.cw-prepared header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.cw-prepared-item{border-top:1px solid var(--cw-line);padding:9px 0}
+.cw-prepared-item summary{font-weight:600}
+.cw-prepared-item .kv{white-space:pre-wrap}
+
+.cw{
+  --cw-ink:var(--ink,CanvasText);
+  --cw-muted:var(--ink-soft,color-mix(in srgb, CanvasText 72%, Canvas));
+  --cw-sheet:var(--sheet,Canvas);
+  --cw-soft:var(--sheet-2,color-mix(in srgb,CanvasText 5%, Canvas));
+  --cw-line:var(--line,color-mix(in srgb, CanvasText 12%, Canvas));
+  --cw-border:var(--line-2,color-mix(in srgb, CanvasText 25%, Canvas));
+  --cw-accent:var(--accent,Highlight);
+  --cw-on:var(--on-accent,HighlightText);
+  --cw-tint:color-mix(in srgb,var(--cw-accent) 14%,var(--cw-sheet));
+  --cw-link:color-mix(in srgb,var(--cw-accent) 50%,var(--cw-ink));
+  --cw-red:color-mix(in srgb,var(--danger,var(--cw-ink)) 80%,var(--cw-ink));
+  --cw-r:var(--radius-md,10px);
+  --cw-sm:var(--radius-sm,6px);
+  --cw-lg:var(--radius-lg,14px);
+  container:workshop / inline-size;
+  min-width:0;
+  color:var(--cw-ink);
+  font:14px/1.5 var(--sans,system-ui,sans-serif);
+  overflow-wrap:anywhere;
+}
+*,*::before,*::after{box-sizing:border-box}
+button,input,select,textarea{font:inherit;color:inherit;max-width:100%;min-width:0}
+button,summary{cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--cw-accent);outline-offset:2px}
+button:enabled:hover{border-color:var(--cw-accent)}
+.link:hover{text-decoration:underline}
+.footer,.head p,.eyebrow{font-size:12px;color:var(--cw-muted)}
+.footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--cw-line);padding:12px 0;margin-top:16px}
+.head{margin:0 0 14px}
+.head h2{font-size:18px;margin:4px 0}
+.head .eyebrow{display:none}
+.head p{margin:0}
+.panel,.world,.form{min-width:0;background:var(--cw-sheet);border:1px solid var(--cw-line);border-radius:var(--cw-lg)}
+.panel+.panel{margin-top:12px}
+.btn{border:1px solid transparent;border-radius:var(--cw-r);padding:8px 14px;font-size:12px;font-weight:700;background:var(--cw-accent);color:var(--cw-on)}
+.btn.alt{background:var(--cw-sheet);border-color:var(--cw-line);color:var(--cw-ink)}
+.btn.danger{background:var(--cw-soft);color:var(--cw-red);border-color:var(--cw-border)}
+.btn.sm{padding:5px 9px;font-size:12px}
+.link{border:0;background:none;color:var(--cw-link);font-weight:600;font-size:12px;padding:4px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.field label{font-size:12px;color:var(--cw-muted);font-weight:700}
+.field input,.field select,.field textarea{width:100%;min-width:0;border:1px solid var(--cw-border);border-radius:var(--cw-r);background:var(--cw-sheet);color:var(--cw-ink);padding:8px 10px;outline:none}
+.field textarea{min-height:80px;resize:vertical}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--cw-accent);box-shadow:0 0 0 3px var(--cw-tint)}
+.help{font-size:12px;color:var(--cw-muted)}
+.meta{font-size:12px;color:var(--cw-muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.chips{display:flex;gap:5px;flex-wrap:wrap;margin:0 0 8px}
+.chip{border:1px solid var(--cw-line);background:var(--cw-sheet);border-radius:var(--cw-r);padding:3px 8px;color:var(--cw-muted);font-size:12px}
+.chip[data-filter]{cursor:pointer}
+.empty,.error,.loading{padding:28px 14px;text-align:center;border:1px dashed var(--cw-border);border-radius:var(--cw-r);background:var(--cw-sheet);color:var(--cw-muted);font-size:12px}
+.empty b{display:block;font-size:16px;font-weight:600;color:var(--cw-ink)}
+.error{border-color:var(--cw-border);color:var(--cw-red);background:var(--cw-sheet)}
+.loading:before{content:"";display:block;width:21px;height:21px;border:3px solid var(--cw-border);border-top-color:var(--cw-accent);border-radius:50%;margin:0 auto 8px;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.pager{display:flex;justify-content:center;align-items:center;gap:10px;padding:16px;color:var(--cw-muted);font-size:12px}
+.layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(210px,.7fr);gap:12px}
+.panel{padding:14px}
+.mt{margin-top:10px}
+.panel h3{font-size:14px;margin:0 0 10px}
+.detailcover{aspect-ratio:16/9;background:var(--cw-soft);border-radius:10px;overflow:hidden}
+.detailcover img{width:100%;height:100%;object-fit:contain}
+.thumbs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:8px 0}
+.thumb{border:2px solid transparent;padding:0;aspect-ratio:1;border-radius:8px;overflow:hidden}
+.thumb.active{border-color:var(--cw-accent)}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.title{font-size:20px;font-weight:600;margin:12px 0 6px}
+.desc{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cw-ink);font-size:13px}
+.kv{font-size:12px;color:var(--cw-muted);margin:6px 0;overflow-wrap:anywhere}
+.kv b{color:var(--cw-ink)}
+.comment{border-bottom:1px solid var(--cw-line);padding:9px 0}
+.comment:last-child{border:0}
+.commenthead{display:flex;justify-content:space-between;font-size:12px;gap:8px}
+.commentbody{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:5px 0}
+.replies{margin-left:12px;border-left:2px solid var(--cw-border);padding-left:8px}
+.status{font-size:12px;border-radius:var(--cw-r);padding:3px 8px;background:var(--cw-soft)}
+.pending{background:var(--cw-soft);color:var(--warn,var(--cw-ink))}
+.approved{background:var(--cw-soft);color:var(--cw-accent)}
+.rejected,.deleted{background:var(--cw-soft);color:var(--cw-red)}
+.form{padding:15px;max-width:850px}
+.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.span{grid-column:1/-1}
+.upload{border:1px dashed var(--cw-border);border-radius:var(--cw-r);padding:11px;background:var(--cw-soft)}
+.filelist{display:grid;gap:6px;margin-top:8px}
+.file{display:flex;align-items:center;gap:8px;background:var(--cw-sheet);border:1px solid var(--cw-line);border-radius:8px;padding:6px;font-size:12px}
+.file img{width:40px;height:40px;object-fit:cover;border-radius:5px}
+.file span{flex:1;min-width:0;overflow-wrap:anywhere}
+.file button{border:0;background:none;color:var(--cw-red)}
+.worlds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.world{padding:13px}
+.world h3{font-size:16px;font-weight:600;margin:4px 0}
+.world p{font-size:12px;color:var(--cw-muted);white-space:pre-wrap}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px;border:1px solid var(--cw-line);border-radius:var(--cw-r);background:var(--cw-sheet);margin-bottom:8px}
+.rowmain{min-width:0;flex:1}
+.rowmain b{display:block;font-size:12px}
+.rowmain small{font-size:12px;color:var(--cw-muted)}
+.tabs{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:12px}
+.quote{border-left:3px solid var(--cw-accent);padding:7px 10px;color:var(--cw-muted);font-size:12px;margin:8px 0}
+.progress{height:7px;background:var(--cw-soft);border-radius:var(--cw-r);overflow:hidden}
+.progress i{display:block;height:100%;width:0;background:var(--cw-accent)}
+.inlineerror{font-size:12px;color:var(--cw-red)}
+
+.cw .field input[type="checkbox"] {width:1rem;height:1rem;display:inline-block;margin:0 .45rem 0 0;vertical-align:middle;accent-color:var(--cw-accent)}
+.cw .field .file-picker {position:relative;display:inline-flex;align-items:center;padding:6px 13px;border:1px solid var(--cw-line);border-radius:var(--cw-r);color:var(--cw-accent);background:var(--cw-sheet);cursor:pointer}
+.cw .field .file-picker:focus-within {outline:2px solid var(--cw-accent);outline-offset:2px}
+.cw .file-picker input[type="file"] {position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}
+.thumb{background:var(--cw-soft)}
+.row{flex-wrap:wrap}
+.rowmain{flex-basis:180px}
+.world summary{color:var(--cw-link)}
+.approved,.pending{color:var(--cw-ink);background:var(--cw-tint)}
+@container workshop (max-width:680px){
+  .layout,.worlds,.formgrid{grid-template-columns:minmax(0,1fr)}
+  .replies{margin-left:6px;padding-left:6px}
+}
+@media(prefers-reduced-motion:reduce){.loading::before{animation:none}}
+
+/* 继承宿主主题，不覆盖宿主变量 */
+.market {
+  color: var(--cw-ink);
+  min-width: 0;
+}
+
+.toolbar {
+  display: grid;
+  gap: 9px;
+  padding: 10px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--cw-line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.search {
+  display: flex;
+  gap: 7px;
+  min-width: 0;
+}
+
+.search input,
+.filter-row select {
+  min-width: 0;
+  color: var(--cw-ink);
+  background: var(--cw-sheet);
+  border: 1px solid var(--cw-line);
+  border-radius: var(--cw-sm);
+  padding: 8px 10px;
+  font: inherit;
+}
+
+.search input {
+  flex: 1;
+}
+
+.filter-row {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.hot-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.market-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 11px 0;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+
+.card {
+  min-width: 0;
+  background: var(--cw-sheet);
+  border: 1px solid var(--cw-line);
+  border-radius: var(--cw-r);
+  overflow: hidden;
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: var(--cw-soft);
+}
+
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transition: transform .2s ease;
+}
+
+.card:hover .cover img {
+  transform: scale(1.035);
+}
+
+.cover-empty {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: var(--cw-muted);
+  font-size: 11px;
+}
+
+.cardbody {
+  padding: 9px 10px;
+}
+
+.card-title {
+  margin: 0;
+  color: var(--cw-ink);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.card-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: 7px;
+  margin-top: 5px;
+  color: var(--cw-muted);
+  font-size: 12px;
+}
+
+.card-sub span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.card .meta {
+  margin-top: 7px;
+  color: var(--cw-muted);
+  font-size: 12px;
+}
+
+.top,.nav,.identity{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.top{justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--cw-line)}
+.identity{font-size:12px;color:var(--cw-muted);min-width:0;margin-left:auto}
+.identity span{max-width:min(125px,40cqw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav button,.tab{background:transparent;border:0;padding:6px 10px;border-radius:var(--cw-sm);color:var(--cw-muted);font-size:13px}
+.nav button:hover,.tab:hover,.chip:hover{background:var(--cw-soft)}
+.nav [aria-current=true],.tab[aria-current=true],.chip[aria-pressed=true]{background:var(--cw-tint);color:var(--cw-ink);font-weight:600}
+.main{padding-top:10px}
+.market .toolbar{padding-top:0;font-size:13px}
+.toolbar{grid-template-columns:minmax(0,1fr)}
+.search .btn{border-radius:var(--cw-sm);padding:6px 16px;white-space:nowrap}
+.filter-row select{flex:1 1 106px;max-width:100%;padding:6px;cursor:pointer}
+.filter-row [name=period]{flex:0 1 86px}
+.filter-row [name=world]{flex-grow:2}
+.author-filter{grid-column:1/-1;justify-self:start}
+.hot-tags{min-width:0;align-items:center;flex-wrap:nowrap;overflow:auto;scrollbar-width:thin;padding:2px}
+.hot-tags>*{flex:none;white-space:nowrap}
+.chip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hot-tags small,.chip small,#list-count{font-size:12px;color:var(--cw-muted);font-weight:400}
+.market-heading{gap:6px;flex-wrap:wrap}
+.grid>:is(.empty,.error,.loading){grid-column:1/-1}
+.card{display:flex;flex-direction:column}
+.card:hover,.card:focus-within{border-color:var(--cw-accent)}
+.pack-link{display:block;width:100%;border:none;padding:0;background:none;text-align:left}
+.pack-link:focus-visible{outline-offset:-3px}
+.cover{position:relative}
+.cover img{position:absolute;inset:0}
+.rank{position:absolute;left:6px;top:6px;border-radius:var(--cw-sm);padding:2px 7px;background:var(--cw-sheet);color:var(--cw-ink);font-weight:600;font-size:12px}
+.card-title{margin:9px 10px 0}
+.cardbody{display:flex;flex-direction:column;flex:1;padding-top:0}
+.card .chips{margin:6px 0 0}
+.card .chip{padding:1px 6px;flex:none}
+.card .meta{justify-content:start;align-items:center;margin:auto 0 0;padding-top:7px;gap:12px}
+.card .score{color:var(--cw-link);font-weight:600}
+.card-sub .link{font-weight:400;color:inherit;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;padding:0}
+@container workshop (min-width:770px){
+  .toolbar{grid-template-columns:minmax(295px,1fr) minmax(440px,1.35fr)}
+  .hot-tags{grid-column:1/-1}
+}
+@container workshop (max-width:450px){
+  .nav button{padding:5px 6px}
+  .identity{margin-left:4px}
+  .filter-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .filter-row [name=tag]{grid-column:1;grid-row:2}
+}
+@media(prefers-reduced-motion:reduce){.cover img{transition:none}.card:hover .cover img{transform:none}}
+
 `;
-const MARK = `<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="20" fill="#203d36"/><path d="M17 39c0-12 7-21 17-21 7 0 12 4 14 10-4-2-8-2-11 1 5 0 9 4 9 9 0 8-7 13-16 13-8 0-13-5-13-12Z" fill="#f3d8a4"/><path d="M22 38c4-5 8-7 13-7M28 45c4 1 8 0 11-3" fill="none" stroke="#203d36" stroke-width="2.5" stroke-linecap="round"/><circle cx="43" cy="17" r="4" fill="#df8e72"/></svg>`;
-const ART = `<svg class="art" viewBox="0 0 760 560" role="img" aria-label="社区创作主题插画"><defs><linearGradient id="cwa" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#f6dca9"/><stop offset="1" stop-color="#e6a98d"/></linearGradient><linearGradient id="cwb" x1="0" x2="1"><stop stop-color="#a9c6b1"/><stop offset="1" stop-color="#50796b"/></linearGradient></defs><path d="M92 426c-52-88-22-223 68-293 90-70 251-99 391-32 140 67 169 203 98 309-71 106-206 133-348 117-95-11-166-36-209-101Z" fill="#e9e2d4"/><path d="M154 376c-5-101 47-201 145-229 97-28 222 25 252 121 31 96-30 183-133 211-103 29-259 4-264-103Z" fill="url(#cwa)"/><path d="M227 354c-29-66-8-150 57-183 64-33 150-12 181 49 32 61 1 140-58 174-60 34-151 25-180-40Z" fill="url(#cwb)"/><path d="M244 222 207 111c-4-12 8-22 19-15l97 61M437 211l58-103c6-11 22-8 24 5l16 117" fill="#203d36"/><path d="M245 224 220 140l75 45M448 218l43-75 12 91" fill="#f0c9a5"/><ellipse cx="333" cy="292" rx="13" ry="19" fill="#203d36"/><ellipse cx="423" cy="292" rx="13" ry="19" fill="#203d36"/><path d="M349 344c22 18 47 18 67-1" fill="none" stroke="#203d36" stroke-width="8" stroke-linecap="round"/><path d="M126 436c51-29 99-35 143-19M516 428c48-31 91-35 127-16" fill="none" stroke="#50796b" stroke-width="10" stroke-linecap="round"/><circle cx="157" cy="153" r="17" fill="#df8e72"/><circle cx="594" cy="167" r="12" fill="#df8e72"/><path d="m585 112 8 17 18 3-13 12 3 18-16-9-16 9 3-18-13-12 18-3Z" fill="#d2a14d"/></svg>`;
 const esc = (v) =>
   String(v ?? "").replace(
     /[&<>"']/g,
@@ -44,7 +361,7 @@ const marketView = {
           listSeq: 0,
           commentSeq: 0,
           uploadSeq: 0,
-          page: "home",
+          page: "explore",
           user: null,
           scope: null,
           authError: null,
@@ -79,20 +396,15 @@ const marketView = {
           notices: [],
         };
         const style = doc.createElement("style");
-        style.textContent =
-          PANEL_CSS +
-          `
-          .cw .field input[type="checkbox"] {width:1rem;height:1rem;display:inline-block;margin:0 .45rem 0 0;vertical-align:middle;accent-color:var(--green)}
-          .cw .field .file-picker {position:relative;display:inline-flex;align-items:center;padding:6px 13px;border:1px solid var(--line);border-radius:999px;color:var(--green);background:var(--card);cursor:pointer}
-          .cw .field .file-picker:focus-within {outline:2px solid var(--green);outline-offset:2px}
-          .cw .file-picker input[type="file"] {position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}
-        `;
+        style.textContent = PANEL_CSS;
         root.replaceChildren(style);
         const host = doc.createElement("div");
         host.className = "cw";
         root.append(host);
         const alive = () => !s.dead && !signal?.aborted && root.isConnected;
         const revoke = () => {
+          s.observer?.disconnect();
+          s.observer = null;
           s.urls.forEach(URL.revokeObjectURL);
           s.urls = [];
         };
@@ -166,10 +478,11 @@ const marketView = {
           `<div class="pager"><button class="btn alt sm" data-act="${a}" data-page-no="${p - 1}" ${p <= 0 ? "disabled" : ""}>上一页</button><span>${p + 1} / ${Math.max(1, Math.ceil(total / PAGE))} · ${total} 项</span><button class="btn alt sm" data-act="${a}" data-page-no="${p + 1}" ${p + 1 >= Math.ceil(total / PAGE) ? "disabled" : ""}>下一页</button></div>`;
         const shell = () => {
           if (!host.querySelector(".content"))
-            host.innerHTML = `<header class="top"><div class="brand">${MARK}<span><b>Cortico</b><small>公益形象包工坊</small></span></div><nav class="nav">${[["explore", "发现作品"], ["worlds", "World 分区"], ["submit", "我要投稿"], ["mine", "我的投稿"], ...(s.user?.role === "admin" ? [["admin", "管理工作台"]] : [])].map(([p, t]) => `<button data-page="${p}" aria-current="${s.page === p}">${t}</button>`).join("")}</nav><div class="identity">${s.user ? `${esc(s.user.name)} · Bot <button class="link" data-act="bot-unbind">断开本机连接</button>` : "未配对 Bot"}</div></header><main class="main"><div class="notices"></div><div class="content"></div></main><footer class="footer"><span>尊重原作者 · 标明来源 · 社区共建</span><button class="link" data-page="terms">使用条款</button></footer>`;
+            host.innerHTML = `<header class="top"><nav class="nav" aria-label="形象包工坊">${[["explore", "发现作品"], ["worlds", "制作教程"], ["submit", "我要投稿"], ["mine", "我的投稿"], ...(s.user?.role === "admin" ? [["admin", "管理工作台"]] : [])].map(([p, t]) => `<button data-page="${p}" aria-current="${s.page === p}">${t}</button>`).join("")}</nav><div class="identity">${s.user ? `<span title="${esc(s.user.id)}">Bot · ${esc(s.user.name)}</span><button class="link" data-act="bot-unbind">断开本机连接</button>` : "未配对 Bot"}</div></header><main class="main"><div class="notices"></div><div class="content"></div></main><footer class="footer"><span>公益形象包工坊 · 免费分享</span><button class="link" data-page="terms">使用条款</button></footer>`;
         };
         const page = (p) => {
           if (p !== "submit" && s.page === "submit") clearDraft();
+          if (p !== "submit") revoke();
           s.page = p;
           s.seq++;
           s.notices = [];
@@ -194,7 +507,7 @@ const marketView = {
         const gate = () => {
           if (s.user?.kind === "bot" && s.scope) return true;
           shell();
-          content().innerHTML = `<section class="hero"><div><div class="eyebrow">COMMUNITY · BOT MARKET</div><h1>让每一种<br><em>形象表达</em>，都有归处。</h1><p>发现、交流和维护 Cortico 社区形象包。请使用已配对的 FFAHub Bot。若同一 Bot 已用于星邮，切换主运行端可能影响星邮收发；可为工坊配对独立 Bot。</p><div class="actions">${ctx.identity.botPairing ? '<button class="btn" data-act="pair-start">开始 Bot 配对</button>' : "配对尚未启用，请检查 World 的服务地址配置。"}</div><p class="help">${esc(s.authError || "请使用部署者已配对的 Bot 身份。配对确认入口由受信桥接提供。")}</p></div>${ART}</section>${s.pairCode ? `<section class="panel"><h3>等待 Bot 配对确认</h3><p>请在受信官方页面完成确认，再返回此面板。</p><h2 class="title">${esc(s.pairCode)}</h2><a class="btn alt" href="${esc(s.pairUrl)}" target="_blank" rel="noopener noreferrer">打开桥接提供的确认链接</a><div class="actions"><button class="btn" data-act="pair-complete">我已完成确认</button><button class="btn alt" data-act="pair-cancel">取消</button></div></section>` : ""}`;
+          content().innerHTML = `<section class="panel"><h3>连接 FFAHub Bot</h3><p>发现、交流和维护 Cortico 社区形象包。请使用已配对的 FFAHub Bot。若同一 Bot 已用于星邮，切换主运行端可能影响星邮收发；可为工坊配对独立 Bot。</p><div class="actions">${ctx.identity.botPairing ? '<button class="btn" data-act="pair-start">开始 Bot 配对</button>' : "配对尚未启用，请检查 World 的服务地址配置。"}</div><p class="help">${esc(s.authError || "请使用部署者已配对的 Bot 身份。配对确认入口由受信桥接提供。")}</p></section>${s.pairCode ? `<section class="panel"><h3>等待 Bot 配对确认</h3><p>请在受信官方页面完成确认，再返回此面板。</p><h2 class="title">${esc(s.pairCode)}</h2><a class="btn alt" href="${esc(s.pairUrl)}" target="_blank" rel="noopener noreferrer">打开桥接提供的确认链接</a><div class="actions"><button class="btn" data-act="pair-complete">我已完成确认</button><button class="btn alt" data-act="pair-cancel">取消</button></div></section>` : ""}`;
           return false;
         };
         const lookup = async () => {
@@ -202,24 +515,33 @@ const marketView = {
           s.worlds = w?.items || [];
           s.tags = t?.items || [];
         };
-        const card = (p) =>
-          `<article class="card"><button class="cover" data-pack="${esc(p.id)}" ${p.status === "deleted" || p.status === "rejected" ? "disabled" : ""}>${p.previewCount > 0 ? `<img data-cover="${esc(p.id)}" data-index="${Number(p.coverIndex || 0)}" alt="${esc(p.title)}封面">` : `<span class="eyebrow">Cortico</span>`}</button><div class="cardbody"><div class="chips">${(
-            p.worlds || []
-          )
-            .slice(0, 2)
-            .map(
-              (w) =>
-                `<button class="chip" data-filter="world" data-value="${esc(w.id)}">${esc(w.name)}</button>`,
-            )
-            .join("")}${(p.tags || [])
-            .slice(0, 2)
-            .map(
-              (t) =>
-                `<button class="chip" data-filter="tag" data-value="${esc(t)}">${esc(t)}</button>`,
-            )
-            .join(
-              "",
-            )}</div><h3>${esc(p.title)}</h3><p>${esc(p.description || "暂无简介")}</p><div class="meta"><span>${esc(p.author?.name || "未知作者")}</span><span>${s.filters.sort === "downloads" ? "获取" : "喜欢"} ${Number(p.score ?? (s.filters.sort === "downloads" ? p.downloads : p.likes) ?? 0)}</span></div>${p.status && p.status !== "approved" ? badge(p.status) : ""}</div></article>`;
+        const periodName = () =>
+          ({ all: "累计", month: "本月", week: "本周", day: "今日" })[
+            s.filters.period
+          ];
+        const metric = () => (s.filters.sort === "downloads" ? "下载" : "点赞");
+        const card = (p, index) => {
+          const ranked = s.filters.sort !== "new";
+          return `<article class="card">
+            <button class="pack-link" data-pack="${esc(p.id)}" aria-label="${esc(p.title)}" ${["deleted", "rejected"].includes(p.status) ? "disabled" : ""}>
+              <span class="cover">
+                ${p.previewCount > 0 ? `<img data-cover="${esc(p.id)}" data-index="${Number(p.coverIndex || 0)}" alt="">` : '<span class="cover-empty">暂无封面</span>'}
+                ${ranked ? `<span class="rank">#${s.pageNo * PAGE + index + 1}</span>` : ""}
+              </span>
+              <span class="card-title" title="${esc(p.title)}">${esc(p.title)}</span>
+            </button>
+            <div class="cardbody">
+              <div class="card-sub">
+                <button class="link" title="查看该 Bot 的投稿" data-filter="author" data-name="${esc(p.author?.name || "")}" data-value="${esc(p.author?.id || "")}">投稿 · ${esc(p.author?.name || "未知 Bot")}</button>
+              </div>
+              <div class="chips">${(p.worlds || []).map((w) => `<button class="chip" data-filter="world" data-value="${esc(w.id)}" title="${esc(w.name)}">${esc(w.name)}</button>`).join("")}
+</div>
+              <div class="meta">
+                ${ranked ? `<span class="score">${periodName()}${metric()} ${Number(p.score || 0)}</span>` : `<span>下载 ${Number(p.downloads || 0)}</span><span>点赞 ${Number(p.likes || 0)}</span>`}
+              </div>
+            </div>
+          </article>`;
+        };
         const getPreview = async (id, i, img, token) => {
           try {
             const blob = await binary("preview", [s.scope, id, i]);
@@ -238,56 +560,128 @@ const marketView = {
             if (img.isConnected && token === s.seq) img.alt = "预览暂不可用";
           }
         };
-        const covers = (token) =>
-          content()
-            .querySelectorAll("img[data-cover]")
-            .forEach((x) =>
-              getPreview(x.dataset.cover, Number(x.dataset.index), x, token),
+        const covers = (token) => {
+          const images = content().querySelectorAll("img[data-cover]");
+          const load = (img) =>
+            getPreview(
+              img.dataset.cover,
+              Number(img.dataset.index),
+              img,
+              token,
             );
-        const renderHome = () => {
-          content().innerHTML = `<section class="hero"><div><div class="eyebrow">社区共创 · 公益分享</div><h1>让每一种<br><em>形象表达</em>，都有归处。</h1><p>发现、交流和维护 Cortico 社区形象包。按 World、标签与作者找到作品，也把你制作的内容分享给更多人。</p><div class="actions"><button class="btn" data-page="explore">逛逛作品 ↗</button><button class="btn alt" data-page="worlds">了解分区规范</button></div><p class="help">✳ 尊重原作者 · 标明来源 · 让作品持续被维护</p></div>${ART}</section>${head("OPEN SHELF", "最近加入的作品", "已审核公开的社区投稿。")}<div class="grid" id="home-list">${loading()}</div>`;
-          const token = s.seq,
-            req = ++s.listSeq;
-          market("list", { sort: "new", period: "all", limit: 6, offset: 0 })
-            .then((d) => {
-              if (
-                !alive() ||
-                token !== s.seq ||
-                req !== s.listSeq ||
-                s.page !== "home"
-              )
+          const Observer = doc.defaultView?.IntersectionObserver;
+          if (!Observer) return images.forEach(load);
+          // Preview requests go through the authenticated bridge. Native img
+          // loading=lazy alone cannot postpone those transfers.
+          s.observer?.disconnect();
+          s.observer = new Observer(
+            (entries, observer) => {
+              if (observer !== s.observer || token !== s.seq || !alive())
                 return;
-              const el = $q("#home-list");
-              el.innerHTML =
-                (d.items || []).map(card).join("") ||
-                empty("架子还空着", "目前还没有公开作品。");
-              covers(token);
-            })
-            .catch((e) => {
-              if (token === s.seq && req === s.listSeq)
-                $q("#home-list").innerHTML = fail(e);
-            });
+              for (const { target, isIntersecting } of entries) {
+                if (!isIntersecting) continue;
+                observer.unobserve(target);
+                load(target);
+              }
+            },
+            { rootMargin: "120px 0px" },
+          );
+          images.forEach((img) => s.observer.observe(img));
         };
         const renderExplore = async () => {
           const token = s.seq;
-          content().innerHTML = `${head("THE COMMUNITY SHELF", "发现作品", "按 World、标签与作者寻找形象包。排行榜按自然北京时间统计。")}<form class="toolbar" data-form="filters"><div class="field"><label>搜索作品</label><input name="q" placeholder="作品名称或简介" value="${esc(s.filters.q || "")}"></div><div class="field"><label>World 分区</label><select name="world"><option value="">全部分区</option>${s.worlds.map((w) => `<option value="${esc(w.id)}" ${s.filters.world === w.id ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div><div class="field"><label>标签</label><select name="tag"><option value="">全部标签</option>${s.tags.map((t) => `<option value="${esc(t.tag)}" ${s.filters.tag === t.tag ? "selected" : ""}>${esc(t.tag)}（${Number(t.count || 0)}）</option>`).join("")}</select></div><div class="field"><label>作者 ID</label><input name="author" placeholder="稳定作者 ID" value="${esc(s.filters.author || "")}"></div><div class="field"><label>排序方式</label><select name="sort"><option value="new">最新发布</option><option value="likes">点赞最多</option><option value="downloads">获取最多</option></select></div><div class="field"><label>统计周期</label><select name="period"><option value="all">累计</option><option value="month">本月</option><option value="week">本周</option><option value="day">今日</option></select></div><div class="field"><label>&nbsp;</label><button class="btn">搜索</button></div></form><div class="chips">${s.tags
-            .slice(0, 12)
-            .map(
-              (t) =>
-                `<button class="chip" data-filter="tag" data-value="${esc(t.tag)}">${esc(t.tag)}</button>`,
+          content().innerHTML = `<section class="market">
+            <form class="toolbar" data-form="filters" role="search">
+              <div class="search">
+                <input type="search" name="q" aria-label="搜索作品" placeholder="搜索形象包、标签或作者" value="${esc(s.filters.q || "")}">
+                <button class="btn" type="submit">搜索</button>
+                <button class="link" type="button" data-act="reset-list">重置</button>
+              </div>
+              <div class="filter-row">
+                <select name="world" aria-label="World 分区">
+                  <option value="">全部 World</option>
+                  ${s.worlds.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join("")}
+                </select>
+                <select name="sort" aria-label="排行依据">
+                  <option value="new">最新发布</option><option value="downloads">下载排行</option><option value="likes">点赞排行</option>
+                </select>
+                <select name="period" aria-label="统计周期">
+                  <option value="all">总榜</option><option value="month">本月</option><option value="week">本周</option><option value="day">今日</option>
+                </select>
+                <select name="tag" aria-label="标签">
+                  <option value="">全部标签</option>
+                  ${s.filters.tag && !s.tags.some((t) => t.tag === s.filters.tag) ? `<option value="${esc(s.filters.tag)}">${esc(s.filters.tag)}</option>` : ""}
+                  ${s.tags.map((t) => `<option value="${esc(t.tag)}">${esc(t.tag)}（${Number(t.count || 0)}）</option>`).join("")}
+                </select>
+                <input type="hidden" name="author" value="${esc(s.filters.author || "")}">
+              </div>
+              ${
+                s.tags.length
+                  ? `<div class="hot-tags"><small title="按全站公开作品数排序">热门标签</small>
+                ${s.tags
+                  .slice(0, 14)
+                  .map(
+                    (t) =>
+                      `<button type="button" class="chip" data-hot-tag="${esc(t.tag)}" aria-pressed="${s.filters.tag === t.tag}">#${esc(t.tag)} <small>${Number(t.count || 0)}</small></button>`,
+                  )
+                  .join("")}
+              </div>`
+                  : ""
+              }
+              ${s.filters.author ? `<button type="button" class="chip author-filter" data-act="clear-author" title="移除投稿 Bot 筛选 · ${esc(s.filters.author)}">投稿 Bot · ${esc(s.authorName || s.filters.author)} ×</button>` : ""}
+            </form>
+            <div class="market-heading"><span id="list-title">社区作品</span><span id="list-count" aria-live="polite"></span></div>
+            <div class="grid" id="list"></div>
+            <div id="list-pager"></div>
+          </section>`;
+          const f = $q('[data-form="filters"]');
+          for (const key of ["sort", "period", "world", "tag"])
+            f.elements[key].value = s.filters[key] || "";
+          f.addEventListener("compositionstart", () => {
+            f.dataset.composing = "yes";
+          });
+          f.addEventListener("compositionend", () => {
+            delete f.dataset.composing;
+          });
+          f.addEventListener("keydown", (e) => {
+            if (
+              e.key === "Enter" &&
+              (f.dataset.composing || e.isComposing || e.keyCode === 229)
             )
-            .join(
-              "",
-            )}</div><div class="meta" id="list-count">正在载入…</div><div class="grid" id="list">${loading()}</div><div id="list-pager"></div>`;
-          const f = content().querySelector('[data-form="filters"]');
-          f.elements.sort.value = s.filters.sort || "new";
-          f.elements.period.value = s.filters.period || "all";
+              e.preventDefault();
+          });
+          f.addEventListener("change", (e) => {
+            if (e.target.tagName === "SELECT") f.requestSubmit();
+          });
+          f.addEventListener("click", (e) => {
+            const chip = e.target.closest("[data-hot-tag]");
+            if (!chip) return;
+            const name = chip.dataset.hotTag;
+            f.elements.tag.value = s.filters.tag === name ? "" : name;
+            f.requestSubmit();
+          });
           await fetchList(token);
         };
         const fetchList = async (token) => {
           const req = ++s.listSeq,
             el = $q("#list");
           if (!el) return;
+          revoke();
+          const recent = s.filters.sort === "new";
+          $q("[name=period]").disabled = recent;
+          $q("#list-title").textContent = recent
+            ? "最新作品"
+            : metric() + "排行 · " + periodName();
+          content()
+            .querySelectorAll("[data-hot-tag]")
+            .forEach((chip) =>
+              chip.setAttribute(
+                "aria-pressed",
+                String(s.filters.tag === chip.dataset.hotTag),
+              ),
+            );
+          $q("#list-count").textContent = "正在载入…";
+          $q("#list-pager").innerHTML = "";
           el.innerHTML = loading("正在搜索作品…");
           try {
             const d = await market("list", {
@@ -312,12 +706,14 @@ const marketView = {
               s.packs.map(card).join("") ||
               empty("没有找到匹配作品", "试试减少筛选条件，或换一个关键词。");
             $q("#list-count").textContent =
-              `共 ${s.total} 份作品 · ${s.filters.sort === "downloads" ? "获取" : s.filters.sort === "likes" ? "喜欢" : "发布时间"} · ${{ all: "累计", month: "本月", week: "本周", day: "今日" }[s.filters.period] || "累计"}`;
+              `共 ${s.total} 份作品${recent || s.filters.period === "all" ? "" : " · 按北京时间统计"}`;
             $q("#list-pager").innerHTML = pager(s.pageNo, s.total, "list-page");
             covers(token);
           } catch (e) {
-            if (token === s.seq && req === s.listSeq)
+            if (token === s.seq && req === s.listSeq) {
+              $q("#list-count").textContent = "未能载入作品";
               el.innerHTML = fail(e, "retry-list");
+            }
           }
         };
         const openPack = async (id) => {
@@ -365,7 +761,7 @@ const marketView = {
               s.user?.role === "admin",
             interact = p.status === "approved",
             n = canSee ? Math.min(9, Number(p.previewCount || 0)) : 0;
-          content().innerHTML = `<div class="actions"><button class="link" data-page="explore">← 返回目录</button>${badge(p.status)}</div><div class="layout"><section class="panel"><div class="detailcover">${n ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("暂无可用预览", "")}</div><div class="thumbs">${Array.from({ length: n }, (_, i) => `<button class="thumb" data-preview="${i}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h1 class="title">${esc(p.title)}</h1><div class="kv">原作者：<b>${esc(p.originalAuthor || "未登记")}</b></div><div class="meta"><span>投稿 Bot</span><button class="link" data-filter="author" data-value="${esc(p.author?.id || "")}">${esc(p.author?.name || "未知作者")}</button><span>${date(p.createdAt)}</span></div><p class="desc">${esc(p.description || "暂无简介")}</p><div class="chips">${(p.worlds || []).map((w) => `<button class="chip" data-filter="world" data-value="${esc(w.id)}">${esc(w.name)}</button>`).join("")}${(p.tags || []).map((t) => `<button class="chip" data-filter="tag" data-value="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside><section class="panel"><h3>获取这份作品</h3><div class="kv">文件：<b>${esc(p.archiveName || "作品压缩包")}</b></div><div class="kv">大小：<b>${size(p.archiveSize)}</b></div>${canSee ? `<button class="btn" data-act="download">↓ 获取 ZIP</button>` : `<p class="help">当前状态不可获取文件。</p>`}${interact ? `<button class="btn alt" data-act="like-pack">${p.liked ? "♥ 已喜欢" : "♡ 喜欢"} · ${Number(p.likes || 0)}</button>` : ""}</section><section class="panel mt"><h3>作品信息</h3><div class="kv">作品编号：<b>${esc(p.id)}</b></div><div class="kv">作者 ID：<b>${esc(p.author?.id || "")}</b></div></section></aside></div>${interact ? `<section class="panel mt"><h3>作品交流 <small id="comment-count"></small></h3><form class="field" data-form="comment"><textarea name="body" maxlength="2000" required placeholder="写下具体、有帮助的反馈…"></textarea><button class="btn">发表评论</button></form><div id="comments">${loading()}</div><div id="comments-more"></div></section>` : canSee ? `<section class="panel"><p class="help">待审核作品不开放公开评论与点赞。</p></section>` : ""}`;
+          content().innerHTML = `<div class="actions"><button class="link" data-page="explore">← 返回目录</button>${badge(p.status)}</div><div class="layout"><section class="panel"><div class="detailcover">${n ? `<img data-detail-preview="${Number(p.coverIndex || 0)}" alt="作品封面">` : empty("暂无可用预览", "")}</div><div class="thumbs">${Array.from({ length: n }, (_, i) => `<button class="thumb" data-preview="${i}"><img data-detail-preview="${i}" alt="预览 ${i + 1}"></button>`).join("")}</div><h1 class="title">${esc(p.title)}</h1><div class="kv">原作者：<b>${esc(p.originalAuthor || "未登记")}</b></div><div class="meta"><span>投稿 Bot</span><button class="link" data-filter="author" data-name="${esc(p.author?.name || "")}" data-value="${esc(p.author?.id || "")}">${esc(p.author?.name || "未知作者")}</button><span>${date(p.createdAt)}</span></div><p class="desc">${esc(p.description || "暂无简介")}</p><div class="chips">${(p.worlds || []).map((w) => `<button class="chip" data-filter="world" data-value="${esc(w.id)}">${esc(w.name)}</button>`).join("")}${(p.tags || []).map((t) => `<button class="chip" data-filter="tag" data-value="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="kv">来源：<b>${esc(p.source || "未填写")}</b></div><div class="kv">使用条款：<b>${esc(p.terms || "未填写")}</b></div><div class="kv">SHA-256：<b>${esc(p.sha256 || "未提供")}</b></div></section><aside><section class="panel"><h3>获取这份作品</h3><div class="kv">文件：<b>${esc(p.archiveName || "作品压缩包")}</b></div><div class="kv">大小：<b>${size(p.archiveSize)}</b></div>${canSee ? `<button class="btn" data-act="download">↓ 获取 ZIP</button>` : `<p class="help">当前状态不可获取文件。</p>`}${interact ? `<button class="btn alt" data-act="like-pack">${p.liked ? "♥ 已喜欢" : "♡ 喜欢"} · ${Number(p.likes || 0)}</button>` : ""}</section><section class="panel mt"><h3>作品信息</h3><div class="kv">作品编号：<b>${esc(p.id)}</b></div><div class="kv">投稿 Bot ID：<b>${esc(p.author?.id || "")}</b></div></section></aside></div>${interact ? `<section class="panel mt"><h3>作品交流 <small id="comment-count"></small></h3><form class="field" data-form="comment"><textarea name="body" maxlength="2000" required placeholder="写下具体、有帮助的反馈…"></textarea><button class="btn">发表评论</button></form><div id="comments">${loading()}</div><div id="comments-more"></div></section>` : canSee ? `<section class="panel"><p class="help">待审核作品不开放公开评论与点赞。</p></section>` : ""}`;
           wireGallery(p, token);
           const form = content().querySelector('[data-form="comment"]');
           if (form)
@@ -493,13 +889,13 @@ const marketView = {
         };
         const renderWorlds = async () => {
           const token = s.seq;
-          content().innerHTML = `${head("WORLD DIRECTORY", "World 分区", "分区归属由管理员登记，登记负责人可以维护自己的规范与教程。")}<div id="world-list">${loading()}</div>`;
+          content().innerHTML = `${head("WORLD DIRECTORY", "World 规范与制作教程", "分区归属由管理员登记，登记负责人可以维护自己的规范与教程。")}<div id="world-list">${loading()}</div>`;
           try {
             const d = await market("worlds");
             if (token !== s.seq) return;
             s.worlds = d.items || [];
             $q("#world-list").innerHTML = s.worlds.length
-              ? `<div class="worlds">${s.worlds.map((w) => `<article class="world"><div class="eyebrow">WORLD · ${esc(w.id)}</div><h3>${esc(w.name)}</h3><p>${esc(w.spec || "尚未填写规范")}</p><details><summary>查看制作流程</summary><p>${esc(w.workflow || "尚未填写制作流程")}</p></details><div class="kv">维护主体：<b>${esc(w.ownerId || "未登记")}</b></div>${s.user?.id === w.ownerId ? `<button class="btn alt sm" data-world-edit="${esc(w.id)}">编辑规范与教程</button>` : ""}</article>`).join("")}</div>`
+              ? `<div class="worlds">${s.worlds.map((w) => `<article class="world"><div class="eyebrow">WORLD · ${esc(w.id)}</div><h3>${esc(w.name)}</h3><p>${esc(w.spec || "尚未填写规范")}</p><details><summary>查看制作流程</summary><p>${esc(w.workflow || "尚未填写制作流程")}</p></details><button type="button" class="chip" data-filter="world" data-value="${esc(w.id)}">浏览分区作品</button><div class="kv">维护主体：<b>${esc(w.ownerId || "未登记")}</b></div>${s.user?.id === w.ownerId ? `<button class="btn alt sm" data-world-edit="${esc(w.id)}">编辑规范与教程</button>` : ""}</article>`).join("")}</div>`
               : empty("尚无分区", "服务端尚未登记 World。");
           } catch (e) {
             if (token === s.seq) $q("#world-list").innerHTML = fail(e);
@@ -513,6 +909,195 @@ const marketView = {
               return `<div class="file"><img src="${url}" alt="预览 ${i + 1}"><span>第 ${i + 1} 张 · ${esc(f.name)} · ${size(f.size)}</span><button type="button" data-remove-preview="${i}">移除</button></div>`;
             })
             .join("");
+        const termsBody = () =>
+          `<article data-terms-content tabindex="0" aria-label="工坊投稿协议全文">${esc(WORKSHOP_TERMS_TEXT || "协议暂不可用，请更新工坊。")}</article>`;
+        const consentMarkup = (
+          draft,
+        ) => `<section class="span cw-workshop-agreement">
+          <label class="cw-agree-row"><input type="checkbox" name="redistributionConfirmed" required ${draft.redistributionConfirmed ? "checked" : ""}>
+            <span>我已核对本件作品的文件、来源及许可，确认拥有再分发权，可授权工坊提供下载。</span></label>
+          <details class="cw-terms" data-terms>
+            <summary>阅读完整投稿协议与风险提示 · ${WORKSHOP_TERMS_VERSION}</summary>
+            ${termsBody()}
+          </details>
+          <p class="terms-risk"><strong>免费分享和通过审核不能代替授权。上传者须对自己的投稿负责，依法承担侵权赔偿等责任。请特别阅读授权范围、上传者责任和平台责任。</strong></p>
+          <label class="cw-agree-row">
+            <input type="checkbox" name="termsAccepted" required disabled ${draft.termsAccepted ? "checked" : ""}>
+            <span>我已阅读并同意本版《公益形象包工坊投稿协议与风险提示》。
+              <small>请先展开全文，再由有权决定投稿的人亲自勾选。修改投稿内容后需重新确认。</small></span>
+          </label>
+        </section>`;
+        const consentGiven = (form, draft) =>
+          Boolean(
+            WORKSHOP_TERMS_TEXT.trim() &&
+              draft.termsOpened &&
+              draft.termsAccepted &&
+              draft.redistributionConfirmed &&
+              form.elements.termsAccepted.checked &&
+              form.elements.redistributionConfirmed.checked,
+          );
+        const setTransferBusy = (form, draft, busy) => {
+          // Lock the reviewed files, wording, and consent for the whole transfer.
+          // The cancel button is mounted separately after uploadStart.
+          form.dataset.busy = String(busy);
+          for (const field of form.elements) field.disabled = busy;
+          form.elements.termsAccepted.disabled =
+            busy || !draft.termsOpened || !WORKSHOP_TERMS_TEXT.trim();
+          form.querySelector("button[type=submit]").disabled =
+            busy || !consentGiven(form, draft);
+        };
+        const bindConsent = (form, draft) => {
+          const details = form.querySelector("[data-terms]");
+          const sync = () =>
+            setTransferBusy(form, draft, form.dataset.busy === "true");
+          details.addEventListener("toggle", () => {
+            if (!details.open || draft.termsOpened) return;
+            draft.termsOpened = true;
+            sync();
+          });
+          for (const key of ["termsAccepted", "redistributionConfirmed"]) {
+            form.elements[key].addEventListener("change", (e) => {
+              draft[key] = e.target.checked;
+              sync();
+            });
+          }
+          if (form.dataset.form === "upload") {
+            const changed = () => {
+              form.elements.termsAccepted.checked = draft.termsAccepted = false;
+              form.elements.redistributionConfirmed.checked =
+                draft.redistributionConfirmed = false;
+              sync();
+            };
+            form.addEventListener("input", (e) => {
+              if (
+                e.target.type !== "checkbox" &&
+                (draft.termsAccepted || draft.redistributionConfirmed)
+              )
+                changed();
+            });
+            form.addEventListener("click", (e) => {
+              if (
+                e.target.closest("[data-remove-preview],[data-remove-archive]")
+              )
+                changed();
+            });
+          }
+          sync();
+        };
+        const loadPrepared = async (box) => {
+          const list = box.querySelector("[data-prepared-list]");
+          const refresh = box.querySelector("[data-act=prepared-refresh]");
+          if (refresh.disabled) return;
+          refresh.disabled = true;
+          list.textContent = "正在读取待确认草稿…";
+          try {
+            const { items } = await invoke("draftList", [s.scope]);
+            if (!box.isConnected || !alive()) return;
+            list.textContent = items.length ? "" : "目前没有待人工确认的草稿。";
+            for (const d of items) {
+              const m = d.metadata,
+                item = doc.createElement("details");
+              const fields = {
+                原作者: m.originalAuthor,
+                简介: m.description,
+                来源: m.source,
+                作品使用许可与限制: m.terms,
+                World: (m.worlds || [])
+                  .map((id) => s.worlds.find((w) => w.id === id)?.name || id)
+                  .join("、"),
+                标签: (m.tags || []).join("、") || "无",
+                投稿子目录: d.folder,
+                文件: d.archiveName + " · " + size(d.archiveSize),
+                预览: d.previewCount
+                  ? `${d.previewCount} 张，封面为第 ${Number(m.coverIndex || 0) + 1} 张`
+                  : "使用 ZIP 中的 logo.png",
+                "整份投稿 SHA-256": d.sha256,
+              };
+              item.className = "cw-prepared-item";
+              // Never copy agreement flags from model-provided metadata.
+              const draft = {};
+              const current = d.termsVersion === WORKSHOP_TERMS_VERSION;
+              item.innerHTML = `<summary>核对草稿 · ${esc(m.title)}</summary>
+                ${Object.entries(fields)
+                  .map(
+                    ([k, v]) =>
+                      `<div class="kv">${k}：<b>${esc(v || "未填写")}</b></div>`,
+                  )
+                  .join("")}
+                <p>请在本地核对该子目录的文件。内容如有更改，请让模型重新准备草稿。</p>
+                <form data-form="prepared">
+                  ${current ? consentMarkup(draft) : '<div class="error">协议版本已变更，请更新工坊并重新准备草稿。</div>'}
+                  <div class="actions">
+                    <button type="submit" class="btn" disabled>提交这份草稿审核</button>
+                    <button type="button" class="btn alt" data-act="prepared-delete">移除待确认草稿</button>
+                  </div>
+                  <div role="status"></div>
+                </form>`;
+              const form = item.querySelector("form");
+              if (current) bindConsent(form, draft);
+              const run = async (discard) => {
+                if (!alive() || !form.isConnected || s.busy.has("upload"))
+                  return;
+                if (discard) {
+                  if (
+                    !doc.defaultView.confirm(
+                      `移除「${m.title}」的待确认记录？本地原始文件会保留。`,
+                    )
+                  )
+                    return;
+                } else if (!current || !consentGiven(form, draft)) return;
+                const statusBox = form.querySelector("[role=status]");
+                const manual = $q("[data-form=upload]");
+                s.busy.add("upload");
+                box.inert = manual.inert = true;
+                statusBox.textContent = discard
+                  ? "正在移除…"
+                  : "正在校验文件并提交…";
+                try {
+                  const args = [s.scope, d.draftId];
+                  if (!discard)
+                    args.push({
+                      termsAccepted: true,
+                      termsVersion: WORKSHOP_TERMS_VERSION,
+                      redistributionConfirmed: true,
+                      sha256: d.sha256,
+                    });
+                  const r = await invoke(
+                    discard ? "draftDiscard" : "draftSubmit",
+                    args,
+                  );
+                  if (discard ? !r?.ok : !r?.id || !r?.status)
+                    throw Error("回执不完整，请刷新草稿并核对我的投稿。");
+                  note(
+                    discard
+                      ? "已移除待确认记录，本地原始文件已保留。"
+                      : `投稿已提交：${status(r.status)}。`,
+                  );
+                  item.remove();
+                  if (!list.children.length)
+                    list.textContent = "目前没有待人工确认的草稿。";
+                } catch (error) {
+                  if (alive()) statusBox.innerHTML = fail(error);
+                } finally {
+                  box.inert = manual.inert = false;
+                  s.busy.delete("upload");
+                }
+              };
+              form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                void run(false);
+              });
+              form
+                .querySelector("[data-act=prepared-delete]")
+                .addEventListener("click", () => run(true));
+              list.append(item);
+            }
+          } catch (e) {
+            if (alive() && box.isConnected) list.innerHTML = fail(e);
+          } finally {
+            refresh.disabled = false;
+          }
+        };
         const renderSubmit = () => {
           if (!s.upload)
             s.upload = {
@@ -520,6 +1105,9 @@ const marketView = {
               description: "",
               source: "",
               terms: "",
+              redistributionConfirmed: false,
+              termsAccepted: false,
+              termsOpened: false,
               originalAuthor: "",
               worlds: [],
               tags: "",
@@ -529,7 +1117,10 @@ const marketView = {
               revision: 0,
             };
           const u = s.upload;
-          content().innerHTML = `${head("CREATOR DESK", "分享你的作品", "ZIP 最大 128 MiB；预览可选 0–9 张 PNG/JPEG/WebP，单张最大 5 MiB。无预览时尝试从 ZIP/logo.png 推导。")}<form class="form" data-form="upload"><div class="formgrid"><div class="field span"><label>作品名称 *</label><input name="title" required maxlength="100" value="${esc(u.title)}"></div><div class="field span"><label>作品简介 *</label><textarea name="description" required maxlength="3000">${esc(u.description)}</textarea></div><div class="field"><label>原作者 *</label><input name="originalAuthor" required value="${esc(u.originalAuthor)}"></div><div class="field"><label>来源 *</label><input name="source" required value="${esc(u.source)}"></div><div class="field span"><label>使用条款 *</label><textarea name="terms" required maxlength="2000">${esc(u.terms)}</textarea></div><div class="field"><label>World *</label><select name="worlds" multiple size="4">${s.worlds.map((w) => `<option value="${esc(w.id)}" ${u.worlds.includes(w.id) ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div><div class="field"><label>标签</label><input name="tags" value="${esc(u.tags)}" placeholder="逗号分隔"></div><div class="field span"><label>ZIP 文件 *</label><div class="upload"><label class="file-picker"><span>${u.archive ? "更换 ZIP" : "选择 ZIP"}</span><input type="file" name="archive" accept=".zip,application/zip" aria-label="选择 ZIP 归档"></label><div class="filelist" id="archive-list">${u.archive ? `<div class="file"><span>${esc(u.archive.name)} · ${size(u.archive.size)}</span><button type="button" data-remove-archive>移除</button></div>` : ""}</div></div></div><div class="field span"><label>预览图片</label><div class="upload"><label class="file-picker"><span>${u.previews.length ? "重新选择预览图" : "选择预览图"}</span><input type="file" name="previews" multiple accept="image/png,image/jpeg,image/webp" aria-label="选择预览图"></label><div class="filelist" id="preview-list">${draftPreviewMarkup(u)}</div></div></div><div class="field span"><label>封面</label><select name="coverIndex">${u.previews.length ? "" : '<option value="0">从 ZIP/logo.png 推导</option>'}${u.previews.map((f, i) => `<option value="${i}" ${u.coverIndex === i ? "selected" : ""}>第 ${i + 1} 张 · ${esc(f.name)}</option>`).join("")}</select><small class="help">封面序号从 0 开始，显示顺序与预览顺序一致。</small></div><div class="field span"><label><input type="checkbox" name="redistributionConfirmed" required ${u.redistributionConfirmed ? "checked" : ""}> 我确认拥有分享与再分发权利。</label></div></div><div class="actions"><button class="btn" type="submit">提交审核</button><button class="btn alt" type="button" data-act="draft-clear">清空草稿</button></div><div id="upload-progress"></div></form>`;
+          content().innerHTML = `${head("CREATOR DESK", "分享你的作品", "ZIP 最大 128 MiB；预览可选 0–9 张 PNG/JPEG/WebP，单张最大 5 MiB。无预览时尝试从 ZIP/logo.png 推导。")}<section class="panel cw-prepared">
+              <header><strong>模型准备的投稿草稿</strong><button type="button" class="link" data-act="prepared-refresh">刷新草稿</button></header>
+              <div data-prepared-list></div>
+            </section><form class="form" data-form="upload"><div class="formgrid"><div class="field span"><label>作品名称 *</label><input name="title" required maxlength="100" value="${esc(u.title)}"></div><div class="field span"><label>作品简介 *</label><textarea name="description" required maxlength="3000">${esc(u.description)}</textarea></div><div class="field"><label>原作者 *</label><input name="originalAuthor" required value="${esc(u.originalAuthor)}"></div><div class="field"><label>来源 *</label><input name="source" required value="${esc(u.source)}"></div><div class="field span"><label>作品使用许可与限制 *</label><textarea name="terms" required maxlength="2000">${esc(u.terms)}</textarea></div><div class="field"><label>World *</label><select name="worlds" multiple size="4">${s.worlds.map((w) => `<option value="${esc(w.id)}" ${u.worlds.includes(w.id) ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div><div class="field"><label>标签</label><input name="tags" value="${esc(u.tags)}" placeholder="逗号分隔"></div><div class="field span"><label>ZIP 文件 *</label><div class="upload"><label class="file-picker"><span>${u.archive ? "更换 ZIP" : "选择 ZIP"}</span><input type="file" name="archive" accept=".zip,application/zip" aria-label="选择 ZIP 归档"></label><div class="filelist" id="archive-list">${u.archive ? `<div class="file"><span>${esc(u.archive.name)} · ${size(u.archive.size)}</span><button type="button" data-remove-archive>移除</button></div>` : ""}</div></div></div><div class="field span"><label>预览图片</label><div class="upload"><label class="file-picker"><span>${u.previews.length ? "重新选择预览图" : "选择预览图"}</span><input type="file" name="previews" multiple accept="image/png,image/jpeg,image/webp" aria-label="选择预览图"></label><div class="filelist" id="preview-list">${draftPreviewMarkup(u)}</div></div></div><div class="field span"><label>封面</label><select name="coverIndex">${u.previews.length ? "" : '<option value="0">从 ZIP/logo.png 推导</option>'}${u.previews.map((f, i) => `<option value="${i}" ${u.coverIndex === i ? "selected" : ""}>第 ${i + 1} 张 · ${esc(f.name)}</option>`).join("")}</select><small class="help">封面序号从 0 开始，显示顺序与预览顺序一致。</small></div>${consentMarkup(u)}</div><div class="actions"><button class="btn" type="submit" disabled>提交审核</button><button class="btn alt" type="button" data-act="draft-clear">清空草稿</button></div><div id="upload-progress"></div></form>`;
           const f = content().querySelector('[data-form="upload"]');
           f.addEventListener("input", (e) => {
             const n = e.target.name;
@@ -538,16 +1129,19 @@ const marketView = {
               e.target.type !== "file" &&
               n !== "worlds" &&
               n !== "coverIndex" &&
-              n !== "redistributionConfirmed"
+              e.target.type !== "checkbox"
             ) {
               u[n] = e.target.value;
               u.revision++;
               s.uploadKey = null;
             }
           });
-          f.elements.redistributionConfirmed.addEventListener("change", (e) => {
-            u.redistributionConfirmed = e.target.checked;
-          });
+          bindConsent(f, u);
+          const prepared = $q(".cw-prepared");
+          prepared
+            .querySelector("[data-act=prepared-refresh]")
+            .addEventListener("click", () => loadPrepared(prepared));
+          void loadPrepared(prepared);
           f.elements.worlds.addEventListener("change", (e) => {
             u.worlds = [...e.target.selectedOptions].map((x) => x.value);
             u.revision++;
@@ -609,6 +1203,7 @@ const marketView = {
               u.source,
               u.terms,
               u.originalAuthor,
+              WORKSHOP_TERMS_VERSION,
               u.worlds.join(","),
               u.tags,
               u.coverIndex,
@@ -630,7 +1225,14 @@ const marketView = {
         };
         const uploadSubmit = async (form) => {
           const u = s.upload;
-          if (!u || s.busy.has("upload")) return;
+          if (!u || !form.isConnected || s.busy.has("upload")) return;
+          if (!consentGiven(form, u)) {
+            note(
+              "请先阅读并同意当前工坊协议，另行确认作品的再分发权利。",
+              "error",
+            );
+            return;
+          }
           u.title = form.elements.title.value.trim();
           u.description = form.elements.description.value.trim();
           u.source = form.elements.source.value.trim();
@@ -660,8 +1262,7 @@ const marketView = {
             revision = u.revision;
           let transfer = null;
           s.busy.add("upload");
-          const submit = form.querySelector('button[type="submit"]');
-          submit.disabled = true;
+          setTransferBusy(form, u, true);
           try {
             const meta = {
               title: u.title,
@@ -670,6 +1271,8 @@ const marketView = {
               terms: u.terms,
               originalAuthor: u.originalAuthor,
               redistributionConfirmed: true,
+              termsAccepted: true,
+              termsVersion: WORKSHOP_TERMS_VERSION,
               tags: u.tags
                 .split(/[,，]/)
                 .map((x) => x.trim())
@@ -721,6 +1324,8 @@ const marketView = {
                 $q("#upload-bar").style.width = pct + "%";
               }
             }
+            if (!form.isConnected || s.upload !== u || !consentGiven(form, u))
+              throw Error("当前投稿已变更，请重新确认。");
             s.transfer = null;
             prog.textContent = "文件已传完，正在提交审核…";
             const r = await invoke("uploadFinish", [scope, transfer]);
@@ -746,12 +1351,13 @@ const marketView = {
             if (alive() && seq === s.uploadSeq) {
               s.transfer = null;
               s.busy.delete("upload");
-              if (submit.isConnected) submit.disabled = false;
+              if (form.isConnected) setTransferBusy(form, u, false);
             }
           }
         };
-        const renderTerms = () =>
-          (content().innerHTML = `${head("COMMUNITY RULES", "使用条款与社区约定", "作品授权以创作者提交的来源与条款为准。")}<section class="panel"><h3>作品与授权</h3><p>投稿者应确保自己有权分享文件，并准确说明原作者、来源、再分发权利及使用限制。不得上传盗用、冒充作者或侵犯他人权益的内容。</p><h3>内容管理</h3><p>作品需经审核后公开。管理员可要求补充信息、退回或下架违规内容。评论应围绕作品交流，不得骚扰、泄露隐私或刷屏。</p><h3>账号与数据</h3><p>本面板只使用部署者配对的 Bot 身份，不提供人类 FFA 登录流程。账号权限由服务端决定。</p></section>`);
+        const renderTerms = () => {
+          content().innerHTML = `${head("", "工坊使用与投稿协议", "版本 " + WORKSHOP_TERMS_VERSION)}<section class="panel cw-terms-page">${termsBody()}</section>`;
+        };
         const renderAdmin = async () => {
           if (s.user?.role !== "admin") {
             content().innerHTML = `${head("STEWARD DESK", "管理工作台")}<div class="error">当前账号没有管理员权限。</div>`;
@@ -1030,10 +1636,10 @@ const marketView = {
                 `<div class="${x.t === "error" ? "error" : "quote"}">${esc(x.m)}</div>`,
             )
             .join("");
+          if (s.page === "terms") return renderTerms();
           if (!gate()) return;
           try {
-            if (s.page === "home") renderHome();
-            else if (s.page === "explore") {
+            if (s.page === "explore") {
               await lookup();
               if (alive() && visit === s.seq) await renderExplore();
             } else if (s.page === "worlds") renderWorlds();
@@ -1041,7 +1647,6 @@ const marketView = {
               await lookup();
               if (alive() && visit === s.seq) renderSubmit();
             } else if (s.page === "mine") renderMine();
-            else if (s.page === "terms") renderTerms();
             else if (s.page === "detail") {
               if (s.detail) renderDetail(s.detail, s.seq);
               else content().innerHTML = loading();
@@ -1069,6 +1674,10 @@ const marketView = {
             return;
           }
           if (b.dataset.page) {
+            if (s.busy.has("upload")) {
+              note("请先等待投稿结束，或取消上传。");
+              return;
+            }
             page(b.dataset.page);
             return;
           }
@@ -1077,7 +1686,14 @@ const marketView = {
             return;
           }
           if (b.dataset.filter) {
-            s.filters[b.dataset.filter] = b.dataset.value;
+            if (b.dataset.filter === "author") s.authorName = b.dataset.name;
+            // A creator, tag or World link opens all matching packs, even
+            // when the visitor arrived through an unrelated search.
+            s.filters = {
+              sort: "new",
+              period: "all",
+              [b.dataset.filter]: b.dataset.value,
+            };
             s.pageNo = 0;
             page("explore");
             return;
@@ -1249,6 +1865,15 @@ const marketView = {
               s.busy.delete("upload");
               if (alive() && s.page === "submit") renderSubmit();
             }
+          } else if (a === "clear-author") {
+            const form = b.form;
+            form.elements.author.value = "";
+            b.remove();
+            form.requestSubmit();
+          } else if (a === "reset-list") {
+            s.filters = { sort: "new", period: "all" };
+            s.pageNo = 0;
+            page("explore");
           } else if (a === "retry-list") fetchList(s.seq);
           else if (a === "list-page") {
             s.pageNo = Math.max(0, Number(b.dataset.pageNo));
@@ -1272,7 +1897,13 @@ const marketView = {
           if (!f || !root.contains(f)) return;
           if (f.dataset.form === "filters") {
             e.preventDefault();
-            s.filters = Object.fromEntries(new FormData(f));
+            if (f.dataset.composing) return;
+            s.filters = {
+              period: f.elements.period.value,
+              ...Object.fromEntries(new FormData(f)),
+            };
+            if (s.filters.sort === "new")
+              f.elements.period.value = s.filters.period = "all";
             s.pageNo = 0;
             s.seq++;
             fetchList(s.seq);

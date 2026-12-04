@@ -25,7 +25,7 @@ def connect():
 
 
 def initialize():
-    from . import media, auth
+    from . import media, auth, terms
     with connect() as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript("""
@@ -61,6 +61,7 @@ def initialize():
             ("figure","Figure 形象工作台","支持工作台导入的模型素材，如 Cubism model3.json、MOC3 和其引用的贴图。请在说明中注明所测版本。",
              "整理素材与相对路径，在 Figure 工作台选择文件夹导入并验证预览。将有权公开的素材打包为 ZIP，运行库的再分发许可须单独核对。")
         ])
+        terms.init_db(c)
         auth.init_db(c)
         media.init_db(c)
 

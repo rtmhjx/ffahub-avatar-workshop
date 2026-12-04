@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  WORKSHOP_TERMS_TEXT,
+  WORKSHOP_TERMS_VERSION,
+} from "../world/panel.mjs";
 import test from "node:test";
 import yazl from "yazl";
 import {
@@ -15,6 +20,30 @@ const png = Buffer.from(
 );
 const metaTitle = "面板原地提交测试";
 const enabled = { skip: !browserEnabled, timeout: 120000 };
+
+async function acceptTerms(form) {
+  const check = form.locator("[name=termsAccepted]");
+  assert.equal(await check.isChecked(), false);
+  assert.equal(await check.isEnabled(), false);
+  assert.ok(await form.locator("[type=submit]").isDisabled());
+  await form.locator("[data-terms] summary").click();
+  assert.equal(
+    await form.locator("[data-terms-content]").textContent(),
+    WORKSHOP_TERMS_TEXT,
+  );
+  await check.check();
+  await form.locator("[data-terms] summary").click();
+}
+
+test("bundled agreement uses exactly the bytes recorded with submissions", async () => {
+  assert.equal(
+    WORKSHOP_TERMS_TEXT,
+    await readFile(
+      new URL("../server/workshop-terms.txt", import.meta.url),
+      "utf8",
+    ),
+  );
+});
 
 async function avatarArchive() {
   const zip = new yazl.ZipFile();
@@ -50,6 +79,15 @@ test(
     assert.doesNotMatch(
       await page.locator(".cw").innerText(),
       /网页登录|人类登录|一次性连接码/,
+    );
+    assert.equal(
+      calls.some((c) => c.method === "marketAction"),
+      false,
+    );
+    await page.locator("[data-page=terms]").click();
+    assert.equal(
+      await page.locator("[data-terms-content]").textContent(),
+      WORKSHOP_TERMS_TEXT,
     );
     assert.equal(
       calls.some((c) => c.method === "marketAction"),
@@ -102,42 +140,54 @@ test(
       await form.locator("[name=" + name + "]").fill(value);
     await form.locator("[name=worlds]").selectOption("desktop-pet");
     const zip = await avatarArchive();
-    await form
-      .locator("[name=archive]")
-      .setInputFiles({
-        name: "sample-avatar.zip",
-        mimeType: "application/zip",
-        buffer: zip,
-      });
+    await form.locator("[name=archive]").setInputFiles({
+      name: "sample-avatar.zip",
+      mimeType: "application/zip",
+      buffer: zip,
+    });
     const cards = await Promise.all([
       previewFixture(p, "A", "#b98764"),
       previewFixture(p, "B", "#518a77"),
     ]);
-    await form
-      .locator("[name=previews]")
-      .setInputFiles(
-        Array.from({ length: 10 }, (_, i) => ({
-          name: i + ".png",
-          mimeType: "image/png",
-          buffer: png,
-        })),
-      );
+    await form.locator("[name=previews]").setInputFiles(
+      Array.from({ length: 10 }, (_, i) => ({
+        name: i + ".png",
+        mimeType: "image/png",
+        buffer: png,
+      })),
+    );
     await p.getByText(/预览最多 9 张/).waitFor();
-    await form
-      .locator("[name=previews]")
-      .setInputFiles(
-        cards.map((buffer, i) => ({
-          name: "preview-" + (i + 1) + ".png",
-          mimeType: "image/png",
-          buffer,
-        })),
-      );
+    await form.locator("[name=previews]").setInputFiles(
+      cards.map((buffer, i) => ({
+        name: "preview-" + (i + 1) + ".png",
+        mimeType: "image/png",
+        buffer,
+      })),
+    );
     await form.locator("[name=coverIndex]").selectOption("1");
     await form.locator("[name=redistributionConfirmed]").check();
+    await form.dispatchEvent("submit");
+    assert.equal(
+      maker.calls.some((c) => c.method === "uploadStart"),
+      false,
+    );
+    await acceptTerms(form);
+    await form.locator("[name=termsAccepted]").uncheck();
+    assert.ok(await form.locator("[type=submit]").isDisabled());
+    await form.locator("[name=termsAccepted]").check();
+    // A changed work needs both confirmations again.
+    await form.locator("[name=terms]").fill("仅供本地测试，不可商用");
+    assert.equal(await form.locator("[name=termsAccepted]").isChecked(), false);
+    assert.equal(
+      await form.locator("[name=redistributionConfirmed]").isChecked(),
+      false,
+    );
+    await form.locator("[name=termsAccepted]").check();
+    assert.ok(await form.locator("[type=submit]").isDisabled());
+    await form.locator("[name=redistributionConfirmed]").check();
     if (process.env.WORKSHOP_PANEL_SCREENSHOT)
-      await p.screenshot({
+      await form.screenshot({
         path: process.env.WORKSHOP_PANEL_SCREENSHOT,
-        fullPage: true,
       });
     await form.getByRole("button", { name: "提交审核" }).click();
     await started.promise;
@@ -244,11 +294,16 @@ test(
     assert.deepEqual(await readFile(await file.path()), zip);
     assert.ok(maker.calls.filter((c) => c.method === "filePart").length >= 2);
     await p.locator("[data-page=submit]").first().click();
+    await acceptTerms(form);
+    await form.locator("[data-act=draft-clear]").click();
     await p.locator("[name=title]").fill("离开此 Bot 应清除的草稿");
+    await acceptTerms(form);
     await maker.switchSubject("admin");
     await p.locator("[data-page=admin]").first().waitFor();
     await p.locator("[data-page=submit]").first().click();
     assert.equal(await p.locator("[name=title]").inputValue(), "");
+    assert.ok(await form.locator("[name=termsAccepted]").isDisabled());
+    assert.equal(await form.locator("[name=termsAccepted]").isChecked(), false);
     await p.evaluate(() => {
       const el = document.createElement("div");
       el.className = "top";
@@ -288,14 +343,13 @@ test(
     }))
       await f.locator("[name=" + name + "]").fill(value);
     await f.locator("[name=worlds]").selectOption("desktop-pet");
-    await f
-      .locator("[name=archive]")
-      .setInputFiles({
-        name: "only-logo.zip",
-        mimeType: "application/zip",
-        buffer: await avatarArchive(),
-      });
+    await f.locator("[name=archive]").setInputFiles({
+      name: "only-logo.zip",
+      mimeType: "application/zip",
+      buffer: await avatarArchive(),
+    });
     await f.locator("[name=redistributionConfirmed]").check();
+    await acceptTerms(f);
     await f.getByRole("button", { name: "提交审核" }).click();
     let pack;
     await until(async () => {
@@ -307,5 +361,68 @@ test(
     const cover = await request("maker", "packs/" + pack.id + "/previews/0");
     assert.equal(cover.status, 200);
     assert.equal(cover.headers.get("content-type"), "image/webp");
+  },
+);
+
+test(
+  "a prepared draft needs two fresh, work-specific confirmations in the panel",
+  enabled,
+  async (t) => {
+    const { mount, request } = await browserFixture(t);
+    const { page, world, errors } = await mount("maker", { width: 390 });
+    const { outbox } = await world.webUi().invoke("market", "marketState", []);
+    const folder = "agreement-draft",
+      stage = join(outbox, folder);
+    await mkdir(stage, { recursive: true });
+    const metadata = {
+      title: "隔离模型草稿",
+      description: "手动确认",
+      source: "本地测试",
+      originalAuthor: "测试作者",
+      worlds: ["desktop-pet"],
+      tags: [],
+      terms: "仅测试使用",
+      coverIndex: 0,
+      termsAccepted: true,
+      termsVersion: WORKSHOP_TERMS_VERSION,
+      redistributionConfirmed: true,
+    };
+    await writeFile(join(stage, "metadata.json"), JSON.stringify(metadata));
+    await writeFile(join(stage, "archive.zip"), await avatarArchive());
+    const prepare = () =>
+      world
+        .tools()
+        .find((t) => t.name === "workshop_submit")
+        .handler({ folder });
+    await prepare();
+    await page.locator("[data-page=submit]").first().click();
+    await page.locator(".cw-prepared-item > summary").click();
+    const form = page.locator("[data-form=prepared]");
+    assert.ok(
+      (await page.locator(".cw-prepared-item").innerText()).includes(
+        metadata.terms,
+      ),
+    );
+    assert.equal(
+      await form.locator("[name=redistributionConfirmed]").isChecked(),
+      false,
+    );
+    await acceptTerms(form);
+    assert.equal((await (await request("maker", "mine")).json()).total, 0);
+    page.once("dialog", (d) => d.accept());
+    await form.locator("[data-act=prepared-delete]").click();
+    await form.waitFor({ state: "detached" });
+    assert.ok((await readFile(join(stage, "archive.zip"))).length);
+    await prepare();
+    await page.locator("[data-act=prepared-refresh]").click();
+    await page.locator(".cw-prepared-item > summary").click();
+    await acceptTerms(form);
+    await form.locator("[name=redistributionConfirmed]").check();
+    await form.locator("[type=submit]").click();
+    await form.waitFor({ state: "detached" });
+    const mine = await (await request("maker", "mine")).json();
+    assert.equal(mine.total, 1);
+    assert.equal(mine.items[0].status, "pending");
+    assert.deepEqual(errors, []);
   },
 );

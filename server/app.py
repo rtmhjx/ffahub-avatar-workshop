@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, catalog, db, media
+from . import auth, catalog, db, media, terms
 
 
 @asynccontextmanager
@@ -48,9 +48,14 @@ async def browser_boundary(request: Request, call_next):
 def health():
     with db.connect() as c:
         c.execute("SELECT id FROM worlds LIMIT 1").fetchone()
-    return {"ok":True, "service":"avatar-workshop", "marketProtocol":2,
+    return {"ok":True, "service":"avatar-workshop", "marketProtocol":2, "termsVersion":terms.document().version,
             "authConfigured":os.getenv("FFA_SERVICE_ID",auth.SERVICE_ID)==auth.SERVICE_ID and
                 all(os.getenv(k) for k in ("FFA_SERVICE_SECRET","WORKSHOP_PUBLIC_URL"))}
+
+
+@app.get("/api/terms")
+def submission_terms():
+    return terms.document()
 
 
 app.include_router(auth.router)

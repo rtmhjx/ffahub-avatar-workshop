@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 from starlette.responses import StreamingResponse
 
+from . import terms
 from .db import config_dir, connect, current_user, upload_user
 
 router = APIRouter()
@@ -186,13 +187,21 @@ def _bad(message):
 def _metadata(raw):
     if not isinstance(raw, str) or len(raw) > 20_000:
         raise _bad("需要 metadata JSON")
+    def unique_keys(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("Duplicate metadata field")
+            obj[key] = value
+        return obj
+
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=unique_keys)
     except (ValueError, RecursionError):
         raise _bad("metadata JSON 无效") from None
     if not isinstance(data, dict):
         raise _bad("metadata 应为对象")
-    clean = {}
+    clean = {"consent": terms.validate(data)}
     for key, max_length in dict(title=120, description=4000, originalAuthor=200, source=2000, terms=4000).items():
         value = data.get(key, "")
         if not isinstance(value, str) or len(value.strip()) > max_length or (key != "source" and not value.strip()):
@@ -352,6 +361,7 @@ def _store_submission(pack_id, request, actor, data, archive, previews):
                     VALUES(?,?,?,?,?,?,?,'pending',?)""",
                      (pack_id, data["title"], data["description"], actor["id"], data["originalAuthor"], data["source"],
                       data["terms"], int(time.time())))
+        terms.record(conn, pack_id, data["consent"])
         conn.executemany("INSERT INTO pack_tags(pack_id,tag) VALUES(?,?)", [(pack_id,t) for t in data["tags"]])
         conn.executemany("INSERT INTO pack_worlds(pack_id,world_id) VALUES(?,?)", [(pack_id,w) for w in data["worlds"]])
         conn.execute("INSERT INTO media VALUES(?,?,?,?,?,?,?)",

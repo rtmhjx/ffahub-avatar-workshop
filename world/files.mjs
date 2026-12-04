@@ -87,12 +87,32 @@ async function directory(root, child) {
   return path;
 }
 
+// Only descriptive data may come from the work directory. A file (or tool
+// argument) cannot attest to acceptance or redistribution on a user's behalf.
+function draftMetadata(raw) {
+  if(!raw || typeof raw!=='object' || Array.isArray(raw))throw Error('metadata.json 应为对象');
+  const m={};
+  for(const [key,max] of Object.entries({title:120,description:4000,originalAuthor:200,source:2000,terms:4000})) {
+    const value=raw[key]??'';
+    if(typeof value!=='string'||(key!=='source'&&!value.trim())||[...value].length>max)throw Error('请检查投稿字段 '+key);
+    m[key]=value;
+  }
+  for(const [key,count,max] of [['worlds',16,160],['tags',20,48]]) {
+    const values=raw[key]??[];
+    if(!Array.isArray(values)||values.length>count||(key==='worlds'&&!values.length)||
+       values.some(v=>typeof v!=='string'||!v.trim()||[...v].length>max))throw Error('请检查投稿字段 '+key);
+    m[key]=values;
+  }
+  m.coverIndex=raw.coverIndex??0;
+  return m;
+}
+
 export async function submission(outbox, folder, signal, owner, marketDirs=[]) {
   let root=await realpath(outbox);
   for (const segment of marketDirs) root=await directory(root,segment);
   const scoped=owner ? await directory(root,slug(owner)) : root;
   const stage = await directory(scoped, slug(folder));
-  const metadata = JSON.parse(await childFile(stage, ['metadata.json'], 64 * 1024));
+  const metadata = draftMetadata(JSON.parse(await childFile(stage, ['metadata.json'], 64 * 1024)));
   const form = new FormData();
   const digest = createHash('sha256');
   const record = bytes => digest.update(String(bytes.length) + ':').update(bytes);
@@ -102,6 +122,8 @@ export async function submission(outbox, folder, signal, owner, marketDirs=[]) {
   const previews = names.includes('previews') ? await directory(stage, 'previews') : null;
   const images = previews ? (await readdir(previews)).sort() : [];
   if (images.length > 9) throw Error('预览图最多 9 张');
+  if(!Number.isInteger(metadata.coverIndex)||metadata.coverIndex<0||metadata.coverIndex>=Math.max(1,images.length))throw Error('无效的封面序号');
+  record(Buffer.from(JSON.stringify([folder,images])));
   for (const name of images) {
     const ext = name.toLowerCase().split('.').at(-1);
     if (!['png','jpeg','jpg','webp'].includes(ext)) throw Error('预览图格式应为 PNG、JPEG 或 WebP');

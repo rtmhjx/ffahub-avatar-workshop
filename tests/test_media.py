@@ -55,7 +55,7 @@ def headers(subject="artist"):
 
 
 def submit(client, image=None, zip_data=None, world="desktop-pet", key=None, subject="artist"):
-    meta = dict(title="Tina", description="立绘", originalAuthor="Fixture artist", redistributionConfirmed=True, source="原创", terms="署名", worlds=[world], tags=["Art","art","立绘"], coverIndex=0)
+    meta = dict(title="Tina", description="立绘", originalAuthor="Fixture artist", redistributionConfirmed=True, termsAccepted=True, termsVersion="2026-12-05.1", source="原创", terms="署名", worlds=[world], tags=["Art","art","立绘"], coverIndex=0)
     auth_headers = headers(subject)
     if key is not None:
         auth_headers["Idempotency-Key"] = key
@@ -225,7 +225,7 @@ def test_cover_fallback_and_required_metadata(shop):
             for name in names:
                 bundle.writestr(name, preview())
         metadata = dict(title="作品", originalAuthor="原作者", description="介绍", terms="署名",
-                        redistributionConfirmed=True, worlds=["desktop-pet"])
+                        redistributionConfirmed=True, termsAccepted=True, termsVersion="2026-12-05.1", worlds=["desktop-pet"])
         metadata.update(overrides)
         return client.post("/api/packs", headers=headers(), data={"metadata":json.dumps(metadata)},
                            files={"archive":("test.zip", data.getvalue(), "application/zip")})

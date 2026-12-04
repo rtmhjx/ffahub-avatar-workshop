@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import yazl from 'yazl';
-import workshop, {marketUrl,marketFolders} from '../world/index.mjs';
+import workshop, {marketUrl,marketFolders,termsVersion} from '../world/index.mjs';
 import {install,submission} from '../world/files.mjs';
 import {botPairing} from '../world/pairing.mjs';
 
@@ -165,16 +165,59 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   await mkdir(join(stage,'previews'));
   await writeFile(join(stage,'payload','figure.json'),JSON.stringify(pack));
   await writeFile(join(stage,'payload','figure.js'),moduleSource);
-  const metadata={title:'测试形象',description:'测试',originalAuthor:'测试作者',redistributionConfirmed:true,source:'作者自制测试',terms:'仅测试',worlds:['desktop-pet'],tags:['示例'],coverIndex:0};
+  const metadata={title:'测试形象',description:'测试',originalAuthor:'测试作者',termsAccepted:true,termsVersion,redistributionConfirmed:true,source:'作者自制测试',terms:'仅测试',worlds:['desktop-pet'],tags:['示例'],coverIndex:0};
   await writeFile(join(stage,'metadata.json'),JSON.stringify(metadata));
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWTkAAAAASUVORK5CYII=','base64');
   await writeFile(join(stage,'previews','01.png'),png);
-  const submitted=JSON.parse(await tools.workshop_submit({folder:'my-avatar'}));
+  // Both the model and metadata.json contain forged acceptance flags. Neither
+  // can submit, and the panel cannot accidentally inherit them as checked.
+  const prepare=async()=>JSON.parse(await tools.workshop_submit({
+    folder:'my-avatar',action:'draftSubmit',termsAccepted:true,redistributionConfirmed:true,termsVersion
+  }));
+  const drafts=async()=>(await scoped('draftList')).items;
+  const acceptance=d=>({termsAccepted:true,redistributionConfirmed:true,termsVersion,sha256:d.sha256});
+  const confirm=(d,changes={})=>scoped('draftSubmit',d.draftId,{...acceptance(d),...changes});
+  assert.equal((await prepare()).status,'awaiting_confirmation');
+  const [first]=await drafts();
+  assert.equal(first.metadata.title,metadata.title);
+  assert.equal(first.termsVersion,termsVersion);
+  assert.equal(first.previewCount,1);
+  assert.equal(first.archiveName,'my-avatar.zip');
+  assert.equal(first.metadata.termsAccepted,undefined);
+  assert.equal(first.metadata.redistributionConfirmed,undefined);
+  assert.equal((await action('mine')).total,0);
+  for(const invalid of [{termsAccepted:undefined},{termsAccepted:'true'},{termsVersion:'old'},{redistributionConfirmed:false},{sha256:'incorrect'}])
+    await assert.rejects(confirm(first,invalid),/协议|权|作品不符/);
+  await writeFile(join(stage,'payload','figure.js'),moduleSource+' '+moduleSource);
+  await assert.rejects(confirm(first),/已变更/);
+  assert.equal((await drafts()).length,0);
+  assert.equal((await action('mine')).total,0);
+  await writeFile(join(stage,'payload','figure.js'),moduleSource);
+  assert.equal((await prepare()).sha256,first.sha256);
+  const [second]=await drafts();
+  assert.notEqual(second.draftId,first.draftId);
+  await assert.rejects(confirm(first),/失效/);
+  const submitted=await confirm(second);
   assert.equal(submitted.status,'pending');
   const packId=submitted.id;
-  // Canonical metadata and ZIP timestamps make a retry the same submission intent.
+  assert.equal((await drafts()).length,0);
+  await assert.rejects(confirm(second),/失效/);
+  // Fresh confirmation is necessary even for identical bytes. A network retry
+  // after a lost receipt is deduplicated on the server by canonical content.
   await writeFile(join(stage,'metadata.json'),JSON.stringify(Object.fromEntries(Object.entries(metadata).reverse())));
-  assert.equal(JSON.parse(await tools.workshop_submit({folder:'my-avatar'})).id,packId);
+  assert.equal((await prepare()).sha256,first.sha256);
+  assert.equal((await confirm((await drafts())[0])).id,packId);
+  await prepare();
+  const [cancelled]=await drafts();
+  assert.equal((await scoped('draftDiscard',cancelled.draftId)).ok,true);
+  await assert.rejects(confirm(cancelled),/失效/);
+  await prepare();
+  const [beforeSwitch]=await drafts();
+  await as('fixture-admin');
+  assert.equal((await drafts()).length,0);
+  await assert.rejects(confirm(beforeSwitch),/失效/);
+  await as('fixture-bot');
+  await assert.rejects(confirm(beforeSwitch),/失效/);
   for (const action of ['read','preview','comments']) await assert.rejects(tools.workshop_browse({action,packId}),/尚未发布/);
   await as('fixture-admin');
   await assert.rejects(tools.workshop_submit({folder:'my-avatar'}),/ENOENT/);
@@ -232,6 +275,8 @@ test('real workshop HTTP, review, preview blob, panel, installation and desktop 
   // The native submit path only accesses explicit File selections split into IPC chunks.
   const raw=await zip(files), key='native-intent-1';
   const draft={metadata,archive:{name:'demo.zip',size:raw.length},previews:[{name:'cover.png',size:png.length}],key};
+  await assert.rejects(scoped('uploadStart',{...draft,metadata:{...metadata,termsAccepted:false}}),/投稿协议/);
+  await assert.rejects(scoped('uploadStart',{...draft,metadata:{...metadata,termsVersion:'older'}}),/投稿协议/);
   let nativeId;
   for(let i=0;i<2;i++) {
     const {transferId}=await scoped('uploadStart',draft);
@@ -263,7 +308,7 @@ test('legacy backend and unbound Bot cannot accept either native or model submis
   const svc=createServer((q,r)=>{
     seen.push(q.url);
     if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:'maker',kind:'bot'}}));
-    if(q.url==='/api/health')return r.end(JSON.stringify({marketProtocol:version}));
+    if(q.url==='/api/health')return r.end(JSON.stringify({marketProtocol:version,termsVersion}));
     if(q.url==='/api/me/upload-permission'){r.statusCode=403;return r.end(JSON.stringify({detail:'未绑定人类'}));}
     denied.push(q.url);r.statusCode=500;r.end();
   });
@@ -310,4 +355,46 @@ test('pending private archive IPC binds to Bot, retries a chunk without a second
   valid=true;id=await open();await part(id,0);admin=false;await assert.rejects(part(id,1024**2),/404/);
   admin=true;id=await open();subject='admin-b';await assert.rejects(part(id,0),/身份或地址已变更/);
   await w.stop();
+});
+
+test('terms changing between human confirmation and POST blocks both upload paths before file transfer',async t=>{
+  const dir=await temporary(t);
+  let currentVersion=termsVersion,reviseOnPreflight=false,posts=0;
+  const service=createServer((q,r)=>{
+    if(q.method==='POST'){posts++;r.writeHead(500);r.end();return;}
+    if(q.url==='/api/me')return r.end(JSON.stringify({user:{id:'maker',kind:'bot'}}));
+    if(q.url==='/api/health')return r.end(JSON.stringify({marketProtocol:2,termsVersion:currentVersion}));
+    if(q.url==='/api/me/upload-permission'){
+      if(reviseOnPreflight)currentVersion='newer';
+      return r.end(JSON.stringify({allowed:true}));
+    }
+    r.writeHead(404);r.end();
+  });
+  service.listen(0,'127.0.0.1');
+  await once(service,'listening');
+  t.after(()=>{service.closeAllConnections();service.close();});
+  const cfg={...workshop.defaults(),marketUrl:'http://127.0.0.1:'+service.address().port+'/',submitEnabled:true};
+  const w=workshop.create({cfg,dataDir:dir,secret:()=>'test-maker'});
+  t.after(()=>w.stop());
+  const invoke=(method,args=[])=>w.webUi().invoke('market',method,args);
+  const {scopeId,outbox}=await invoke('marketState');
+  const bytes=await zip(files);
+  const metadata={title:'工坊样例',description:'仅供测试',originalAuthor:'作者',source:'自制',terms:'仅供验证',worlds:['desktop-pet']};
+  const confirmed={termsAccepted:true,redistributionConfirmed:true,termsVersion};
+  const stage=join(outbox,'sample');
+  await mkdir(stage,{recursive:true});
+  await writeFile(join(stage,'metadata.json'),JSON.stringify(metadata));
+  await writeFile(join(stage,'archive.zip'),bytes);
+  await w.tools().find(v=>v.name==='workshop_submit').handler({folder:'sample'});
+  const draft=(await invoke('draftList',[scopeId])).items[0];
+  reviseOnPreflight=true;
+  await assert.rejects(invoke('draftSubmit',[scopeId,draft.draftId,{...confirmed,sha256:draft.sha256}]),/协议版本不一致/);
+
+  currentVersion=termsVersion;reviseOnPreflight=false;
+  const form={metadata:{...metadata,...confirmed},archive:{name:'sample.zip',size:bytes.length},previews:[]};
+  const {transferId}=await invoke('uploadStart',[scopeId,form]);
+  await invoke('uploadPart',[scopeId,transferId,0,0,bytes.toString('base64')]);
+  currentVersion=undefined;
+  await assert.rejects(invoke('uploadFinish',[scopeId,transferId]),/协议版本不一致/);
+  assert.equal(posts,0);
 });

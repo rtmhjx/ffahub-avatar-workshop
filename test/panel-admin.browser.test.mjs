@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {WORKSHOP_TERMS_VERSION} from '../world/panel.mjs';
 import {browserEnabled,browserFixture} from './panel-browser-fixture.mjs';
 
 test('native admin can change Bot roles and assign a World that its ordinary owner can maintain', {
@@ -63,7 +64,7 @@ test('native detail creates a nested reply and records a like on the reply itsel
   zipped.addBuffer(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWTkAAAAASUVORK5CYII=','base64'),'logo.png');
   zipped.end();for await(const b of zipped.outputStream)chunks.push(b);
   const fields=new FormData();
-  fields.set('metadata',JSON.stringify({title:'讨论样例',description:'审核后的测试作品',originalAuthor:'测试组',redistributionConfirmed:true,source:'本地测试作品',terms:'仅供验证',worlds:['desktop-pet'],tags:['测试'],coverIndex:0}));
+  fields.set('metadata',JSON.stringify({title:'讨论样例',description:'审核后的测试作品',originalAuthor:'测试组',redistributionConfirmed:true,termsAccepted:true,termsVersion:WORKSHOP_TERMS_VERSION,source:'本地测试作品',terms:'仅供验证',worlds:['desktop-pet'],tags:['测试'],coverIndex:0}));
   fields.append('archive',new Blob([Buffer.concat(chunks)]),'fixture.zip');
   const pack=await data('maker','packs',{method:'POST',body:fields});
   const review=await data('admin','packs/'+pack.id);

@@ -6,3 +6,4 @@
 *.md text eol=lf
 *.json text eol=lf
 *.patch text eol=lf
+server/workshop-terms.txt text eol=lf

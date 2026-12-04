@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | `workshop_browse` | 查询作品、总/月/周/日榜、World 指南、标签和评论，用 `preview` 动作返回 WebP 图片附件 | 开 |
 | `workshop_install` | 检查审核状态、目标 World、字节数和 SHA-256，将 ZIP 原子安装到已配置的目录 | 关 |
-| `workshop_submit` | 从指定本机投稿目录打包并上传作品及预览图，进入审核队列 | 关 |
+| `workshop_submit` | 从指定本机投稿目录准备草稿，等待人工确认 | 关 |
 
 三项都可在 World 配置中单独修改。预览索引从 0 开始，`read` 返回的 `coverIndex` 指向作者指定的封面。模型取得预览后，通过当前聊天渠道提供的图片发送工具，把工具回执中的附件句柄发给使用者。传输能力取决于目标渠道是否支持发送图片。
 
@@ -53,7 +53,7 @@ my-avatar/
   "title": "作品名称",
   "description": "所测 World 版本、形象和动作说明",
   "originalAuthor": "填写原作者署名",
-  "redistributionConfirmed": true,
+
   "source": "填写作者、作品来源和原始发布位置",
   "terms": "填写使用、修改与再分发许可",
   "worlds": ["desktop-pet"],
@@ -62,6 +62,6 @@ my-avatar/
 }
 ```
 
-预览按文件名排序，可省略 previews 目录并从归档中的 logo.png 生成封面，或提供 1 至 9 张 PNG、JPEG 或 WebP，每张最多 5 MiB。工具接受最多 128 MiB 的 ZIP，展开上限为 384 MiB、4096 项。上传参数为 `{"folder":"my-avatar"}`。成功返回工坊作品 ID 和 `pending` 状态。
+预览按文件名排序，可省略 previews 目录并从归档中的 logo.png 生成封面，或提供 1 至 9 张 PNG、JPEG 或 WebP，每张最多 5 MiB。工具接受最多 128 MiB 的 ZIP，展开上限为 384 MiB、4096 项。上传参数为 `{"folder":"my-avatar"}`。工具返回 `awaiting_confirmation`，文件仍在本机。进入投稿页逐稿核对内容，展开全文、勾选同意协议并确认再分发权，送审成功后才生成作品 ID。文件或资料变更后须重新准备。模型不能代签。公益站在 0.1 过渡期仅支持网页投稿。
 
 桌宠原生形象规范与 Figure 制作工具的来源分别见 [Coopanion 桌宠](https://github.com/Pal-AI-Lab/Coopanion/tree/main/packages/cortico-world-desktop-pet) 和 [Figure](https://github.com/as124da1231/cortico-world-figure)。投稿时逐项核对模型、贴图、音效和运行库的再分发授权。

@@ -37,7 +37,7 @@ def upload(http, token, extra=None, key=None):
         arc.writestr("figure.json",'{"name":"test"}')
     Image.new("RGB",(2,2)).save(pic,format="PNG")
     payload = dict(title="Pack", description="Test",originalAuthor="Artist",source="Original",terms="CC0",
-                   redistributionConfirmed=True,worlds=["figure"], tags=[], coverIndex=0)
+                   redistributionConfirmed=True, termsAccepted=True, termsVersion="2026-12-05.1",worlds=["figure"], tags=[], coverIndex=0)
     return http.post("/api/packs",headers={**headers(token),**({"Idempotency-Key":key} if key else {})},
                      data={"metadata":json.dumps({**payload,**(extra or {})})},
                      files=[("archive",("item.zip",zipdata.getvalue(),"application/zip")),

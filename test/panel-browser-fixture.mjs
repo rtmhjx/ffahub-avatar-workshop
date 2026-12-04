@@ -160,6 +160,7 @@ export async function browserFixture(t) {
     });
     return {
       page,
+      world,
       calls,
       errors,
       switchSubject: async (next) => {
