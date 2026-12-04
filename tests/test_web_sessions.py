@@ -144,7 +144,7 @@ def check_live_agreement(browser,base):
         page.locator('[name="worlds"]').select_option("figure")
         pack,img=io.BytesIO(),io.BytesIO()
         with zipfile.ZipFile(pack,"w") as z:
-            z.writestr("figure.json","{}")
+            z.writestr("colors.json","{}")
             for n in range(20):
                 z.writestr(f"assets/{n}.txt",str(n))
         Image.new("RGB",(3,3)).save(img,"PNG")

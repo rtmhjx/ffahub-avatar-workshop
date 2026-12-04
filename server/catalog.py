@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from . import db, media
+from . import db, media, attestation
 
 
 router = APIRouter(prefix="/api")
@@ -131,12 +131,20 @@ def detail(pid: str, user: User, accessOnly: bool = False):
             return {"id":pid,"status":row["status"]}
         result = pack(c,row,user)
         if db.can_review(db.current_role(c,user["id"]),user["id"],row):
-            result["reviewItems"] = media.review_items(c,pid)
+            proof=attestation.require(c,pid)
+            voters=attestation.votes(c,pid,proof,pending=True)
+            result["reviewItems"] = proof["reviewItems"]
+            result["reviewProgress"] = dict(required=proof["required"], votes=len(voters),
+                alreadyVoted=user["id"] in voters, ownActive=proof["required"]==2 and user["id"]==row["author_id"])
+            result["reviewItems"][0]["label"] += (
+                f" · SHA-256 {proof['sha256']} · 已确认 {len(voters)}/{proof['required']}" +
+                (" · 本账号已确认，等待他人复核" if user["id"] in voters else ""))
         return result
 
 
 class Review(BaseModel):
     decision: Literal["approve","reject"]
+    acceptPending: bool = False
     reviewed: list[str] = Field(default_factory=list, max_length=4110)
     reason: str = Field("",max_length=2000)
 
@@ -147,22 +155,53 @@ def review(pid: str, payload: Review, user: User):
     reason = payload.reason.strip()
     if status == "rejected" and not reason:
         raise HTTPException(422,"请说明退回理由")
-    with db.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+    def authorize(c):
         role = db.require_review_staff(c,user)
         row = c.execute("SELECT status,author_id FROM packs WHERE id=? AND status='pending'", (pid,)).fetchone()
         if not row:
             raise HTTPException(409, "投稿不存在或已经处理")
         if not db.can_review(role,user["id"],row):
             raise HTTPException(403, "审核员不能审核自己的投稿")
-        if status == "approved":
-            required = {item["id"] for item in media.review_items(c,pid)}
-            if set(payload.reviewed) != required:
-                raise HTTPException(422, "请逐项检查预览图、归档内容与授权后再公开")
-        if not c.execute("UPDATE packs SET status=?,reason=?,reviewed_at=unixepoch() WHERE id=? AND status='pending'",
-                         (status,reason,pid)).rowcount:
-            raise HTTPException(409,"投稿不存在或已经处理")
-        audit(c,user,status,pid,reason)
+        return row
+
+    if status == "approved":
+        with db.connect() as c:
+            row = authorize(c)
+            proof = attestation.require(c,pid)
+            if proof["required"]==2 and user["id"]==row["author_id"]:
+                raise HTTPException(403,"含活动内容的稿件须由两名非投稿者审核")
+            if set(payload.reviewed) != {item["id"] for item in proof["reviewItems"]}:
+                raise HTTPException(422,"请刷新并核对当前摘要、授权、预览图和归档内容")
+        # Hash large files outside the SQLite write lock, then recheck the
+        # file identities, digest binding, roles and status under that lock.
+        checked = attestation.verify_media(pid,proof)
+    waiting = False
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        authorize(c)
+        if status=="approved":
+            if attestation.require(c,pid)["binding"] != proof["binding"]:
+                raise attestation.invalid()
+            attestation.confirm_files(checked)
+            voters=attestation.votes(c,pid,proof,pending=True)
+            if user["id"] in voters:
+                raise HTTPException(409,"本账号已确认，仍需其他有权账号独立复核")
+            c.execute("""INSERT INTO review_votes(pack_id,subject,binding) VALUES(?,?,?)
+                         ON CONFLICT(pack_id,subject,binding) DO UPDATE SET valid=1,voted_at=unixepoch()""",
+                      (pid,user["id"],proof["binding"]))
+            audit(c,user,"review-vote",pid,proof["binding"])
+            waiting = len(voters)+1 < proof["required"]
+        if not waiting:
+            c.execute("UPDATE packs SET status=?,reason=?,reviewed_at=unixepoch() WHERE id=?",
+                      (status,reason,pid))
+            audit(c,user,status,pid,reason)
+    if waiting:
+        # Old panel clients assume any 2xx means published. Keep them from
+        # reporting publication while retaining the committed first vote.
+        message="首审已登记，作品仍在待审区，需另一名非投稿者复核。"
+        if not payload.acceptPending:
+            raise HTTPException(409,message)
+        return {"id":pid,"status":"pending","message":message}
     if status == "rejected":
         media.reclaim()
     return {"id":pid,"status":status}

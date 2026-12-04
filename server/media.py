@@ -6,26 +6,21 @@ import os
 import re
 import shutil
 import stat
-import struct
 import time
 import tempfile
-import unicodedata
 import uuid
 import zipfile
-import zlib
 from pathlib import Path
 from urllib.parse import quote
 
 import anyio
 from fastapi import APIRouter, HTTPException, Request
-from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 from starlette.responses import StreamingResponse
 
 from . import db, terms
-from .pack_files import covers, inspect_entry
 from .db import config_dir, connect, current_user
 
 router = APIRouter()
@@ -97,19 +92,8 @@ def describe(conn, pack_id):
 
 
 def review_items(conn, pack_id):
-    info = describe(conn, pack_id)
-    if not info:
-        raise HTTPException(409, "待审归档缺失")
-    items = [{"id": "archive", "label": "静态核验整包、内嵌资源和再分发条款，切勿运行包内代码"}]
-    for i in range(info["previewCount"]):
-        items.append({"id": f"preview-{i}", "label": f"预览图 {i + 1}"})
-    # Packages are immutable after submission. Archive indices identify exact entries
-    # without trusting uploader-supplied filenames as form fields or local paths.
-    with zipfile.ZipFile(_folder(pack_id) / "archive.zip") as archive:
-        for i, entry in enumerate(archive.infolist()):
-            if not entry.is_dir():
-                items.append({"id": f"file-{i}", "label": entry.filename})
-    return items
+    from . import attestation
+    return attestation.require(conn,pack_id)["reviewItems"]
 
 
 def _folder(pack_id):
@@ -187,7 +171,7 @@ def _reserve_upload(user_id, pack_id, key_hash=None):
         if (shutil.disk_usage(storage()).free < copies*(2 if shared else 1)+reserve
             or not shared and shutil.disk_usage(tmp).free < copies+reserve):
             raise HTTPException(507, "文件暂存或工坊磁盘空间不足")
-        conn.execute("INSERT INTO media_uploads VALUES(?,?,?)", (pack_id, user_id, now + limit("UPLOAD_TIMEOUT_S",21600) + 900))
+        conn.execute("INSERT INTO media_uploads VALUES(?,?,?)", (pack_id, user_id, now + limit("UPLOAD_TIMEOUT_S",21600) + 2100))
         if key_hash:
             conn.execute("INSERT INTO media_pending_keys VALUES(?,?,?)", (user_id,key_hash,pack_id))
 
@@ -239,90 +223,13 @@ def _metadata(raw):
     return clean
 
 
-def _zip_names(infos):
-    names = {}
-    for entry in infos:
-        name = entry.orig_filename
-        parts = name.removesuffix("/").split("/")
-        if ("\\" in name or "\x00" in name or len(name) > 500 or len(parts) > 32
-                or any(part in ("", ".", "..") or part.endswith((" ", "."))
-                       or re.search(r'[\x00-\x1f<>:"|?*]', part)
-                       or part.split(".")[0].rstrip().upper() in
-                       {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$",
-                        *(f"{p}{n}" for p in ("COM", "LPT") for n in "123456789¹²³")}
-                       for part in parts)):
-            raise _bad("ZIP 包含不兼容的文件路径")
-        kind = stat.S_IFMT(entry.external_attr >> 16)
-        if kind not in (0, stat.S_IFREG, stat.S_IFDIR) or (entry.external_attr & 0x400):
-            raise _bad("ZIP 不支持链接或特殊文件")
-        if (kind and kind != (stat.S_IFDIR if entry.is_dir() else stat.S_IFREG)) or (entry.is_dir() and entry.file_size):
-            raise _bad("ZIP 目录记录无效")
-        for depth in range(1, len(parts) + 1):
-            spelling = "/".join(parts[:depth])
-            key = unicodedata.normalize("NFC", spelling).upper()
-            leaf = depth == len(parts)
-            is_dir = not leaf or entry.is_dir()
-            prior = names.get(key)
-            if prior and (prior[0] != spelling or prior[1] != is_dir or (leaf and prior[2])):
-                raise _bad("ZIP 中文件名或目录名冲突")
-            names[key] = (spelling, is_dir, leaf or bool(prior and prior[2]))
-
-
-def _check_zip(path):
-    try:
-        with path.open("rb") as fp:
-            if fp.read(4) != b"PK\x03\x04":
-                raise _bad("需要标准 ZIP 文件，不能包含自解压程序")
-            # Bound Python's central-directory parser before constructing ZipInfo objects.
-            fp.seek(max(0, path.stat().st_size - 65557))
-            tail = fp.read()
-            at = tail.rfind(b"PK\x05\x06")
-            if at == -1 or len(tail) - at < 22:
-                raise _bad("需要完整的 ZIP 归档")
-            _, disk, cd_disk, count, total, cd_size, cd_offset, comment = struct.unpack_from("<4s4H2LH", tail, at)
-            end = path.stat().st_size - len(tail) + at
-            # Python writes ZIP64 for a 2 GiB member. Inspect the real directory and
-            # locator before zipfile allocates anything. Reject spans and variable records.
-            if end >= 20:
-                fp.seek(end-20)
-                locator, first_disk, loc, disks = struct.unpack("<4sLQL",fp.read(20))
-                if locator == b"PK\x06\x07":
-                    if first_disk or disks!=1 or disk or cd_disk or loc+56!=end-20:
-                        raise _bad("ZIP64 定位记录无效")
-                    fp.seek(loc)
-                    sig,n,_,_,disk,cd_disk,count,total,cd_size,cd_offset = struct.unpack("<4sQ2H2L4Q",fp.read(56))
-                    if sig!=b"PK\x06\x06" or n!=44:
-                        raise _bad("ZIP64 目录无效")
-                    end=loc
-            if (disk or cd_disk or count != total or not 1 <= total <= 4096 or cd_size > 2*MIB
-                    or cd_offset+cd_size!=end or len(tail)-at != 22+comment):
-                raise _bad("ZIP 目录过大或无效")
-            with zipfile.ZipFile(fp) as z:
-                entries = z.infolist()
-                if len(entries) != total or not any(not e.is_dir() and e.file_size for e in entries):
-                    raise _bad("ZIP 没有有效文件")
-                _zip_names(entries)
-                if sum(e.file_size for e in entries) > min(limit("UNPACKED_MIB",4096),4096)*MIB:
-                    raise _bad("ZIP 解压后超过容量上限")
-                for entry in entries:
-                    if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or entry.flag_bits & 1:
-                        raise _bad("ZIP 仅支持无密码的 stored/deflated 文件")
-                    with z.open(entry) as member:
-                        first = member.read(CHUNK)
-                        if not entry.is_dir():
-                            inspect_entry(entry.filename, first)
-                        while member.read(CHUNK):
-                            pass
-    except (zipfile.BadZipFile, OSError, EOFError, zlib.error, ValueError, RuntimeError, struct.error):
-        raise _bad("无法验证 ZIP 内容") from None
-
-
 def _save_archive(upload, folder):
     name = upload.filename or ""
     if not name or len(name)>180 or "/" in name or "\\" in name or "\x7f" in name:
         raise _bad("请使用安全的文件名，不要包含路径")
     member = zipfile.ZipInfo(name)
-    _zip_names([member])
+    if name.endswith((" ", ".")) or re.search(r'[\x00-\x1f<>:"|?*]',name):
+        raise _bad("文件名含有不安全的字符")
     path = folder / "archive.zip"
     size = 0
     digest = hashlib.sha256()
@@ -342,7 +249,6 @@ def _save_archive(upload, folder):
         # the input and the distributed ZIP, and hash the finalized directory too.
         member.external_attr = (stat.S_IFREG | 0o644) << 16
         first = upload.file.read(CHUNK)
-        inspect_entry(name,first)
         if not first:
             raise _bad("上传文件为空")
         with zipfile.ZipFile(path,"x",compression=zipfile.ZIP_STORED) as bundle:
@@ -361,45 +267,73 @@ def _save_archive(upload, folder):
         with path.open("rb") as result:
             while chunk := result.read(CHUNK):
                 digest.update(chunk)
-    _check_zip(path)
     return name, size, digest.hexdigest()
 
 
-def _save_preview(upload, path):
-    if upload.size is None or not 0 < upload.size <= PREVIEW_LIMIT:
-        raise HTTPException(413, "每张预览图最多 5 MiB")
+def _open_verified(path,size,expected):
+    """Verify an opened regular file and keep that descriptor through the final byte."""
+    from . import attestation
+    flags=os.O_RDONLY | getattr(os,"O_NOFOLLOW",0) | getattr(os,"O_NONBLOCK",0) | getattr(os,"O_BINARY",0)
     try:
-        with Image.open(upload.file, formats=["PNG", "JPEG", "WEBP"]) as im:
-            if im.width * im.height > 12_000_000 or max(im.size) > 8192:
-                raise _bad("预览图尺寸过大")
-            preview = ImageOps.exif_transpose(im)
-            preview.thumbnail((1280, 1280))
-            # Reserialization drops untrusted metadata and trailing bytes.
-            clean = preview.convert("RGBA" if "A" in preview.getbands() or "transparency" in preview.info else "RGB")
-            clean.info.clear()
-            clean.save(path, format="WEBP", quality=82, method=3)
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError):
-        raise _bad("无法读取预览图，请使用 PNG、JPEG 或 WebP") from None
-    return path.stat().st_size
+        fp=os.fdopen(os.open(path,flags),"rb")
+    except OSError:
+        raise HTTPException(409,"文件缺失或已替换，请重新扫描") from None
+    try:
+        statinfo=os.fstat(fp.fileno())
+        if not stat.S_ISREG(statinfo.st_mode) or statinfo.st_size!=size:
+            raise HTTPException(409,"文件与扫描记录不匹配")
+        fp.verified_stamp=attestation._stamp(statinfo)
+        if attestation.verify_file(fp,expected)!=fp.verified_stamp:
+            raise attestation.invalid()
+        return fp
+    except BaseException:
+        fp.close()
+        raise
 
 
-def _auto_preview(folder):
-    # Only automatic candidates may fall back. Explicit invalid previews fail validation.
-    path = folder / "preview-0.webp"
-    seen = set()
-    with zipfile.ZipFile(folder / "archive.zip") as archive:
-        for entry in covers(archive):
-            if entry.filename in seen or not 0 < entry.file_size <= PREVIEW_LIMIT:
-                continue
-            seen.add(entry.filename)
-            with archive.open(entry) as stream:
-                try:
-                    return _save_preview(UploadFile(stream, size=entry.file_size), path)
-                except HTTPException as error:
-                    if error.status_code not in (413,422):
-                        raise
-    shutil.copyfile(Path(__file__).with_name("no-preview.webp"), path)
-    return path.stat().st_size
+def _run_worker(folder):
+    from . import sandbox
+    return sandbox.run(folder)
+
+
+def _scan_upload(folder,name,size,digest,previews):
+    # All on-disk names are server constants. The worker cannot write the archive or inputs.
+    count=len(previews)
+    for i,file in enumerate(previews):
+        if file.size is None or not 0<file.size<=PREVIEW_LIMIT:
+            raise HTTPException(413,"每张预览图最多 5 MiB")
+        length=0
+        with (folder / f"preview-{i}.input").open("xb") as dest:
+            while part:=file.file.read(CHUNK):
+                length+=len(part)
+                if length>PREVIEW_LIMIT:
+                    raise HTTPException(413,"每张预览图最多 5 MiB")
+                dest.write(part)
+    cfg=folder / "input.json"
+    cfg.write_text(json.dumps({"name":name,"archiveLimit":archive_limit(),
+                               "unpackedLimit":min(limit("UNPACKED_MIB",4096),4096)*MIB,
+                               "previewCount":count}),encoding="utf-8")
+    result=_run_worker(folder)
+    if (not isinstance(result,dict) or result.get("sha256")!=digest or result.get("size")!=size
+        or result.get("name")!=name or not isinstance(result.get("scan"),dict)
+        or not isinstance(result.get("reviewItems"),list)):
+        raise HTTPException(503,"归档与扫描结果不一致")
+    sizes, hashes = result.get("previewSizes"),result.get("previewHashes")
+    if (not isinstance(sizes,list) or len(sizes)!=max(1,count)
+        or not isinstance(hashes,list) or len(hashes)!=len(sizes)):
+        raise HTTPException(503,"扫描未生成完整预览")
+    for i,length in enumerate(sizes):
+        if type(length) is not int or not 0<length<=PREVIEW_LIMIT:
+            raise HTTPException(503,"扫描预览尺寸不符")
+        with _open_verified(folder / f"preview-{i}.webp",length,hashes[i]) as stream:
+            # Check only the container header. No image decoder runs in the API.
+            header=stream.read(12)
+            if header[:4]!=b"RIFF" or header[8:12]!=b"WEBP":
+                raise HTTPException(503,"扫描预览格式不符")
+    cfg.unlink()
+    for i in range(count):
+        (folder / f"preview-{i}.input").unlink()
+    return result
 
 
 def _store_submission(pack_id, request, actor, data, archive, previews):
@@ -409,9 +343,8 @@ def _store_submission(pack_id, request, actor, data, archive, previews):
     folder = _folder(pack_id)
     folder.mkdir()
     name, size, digest = _save_archive(archive, folder)
-    sizes = [_save_preview(file, folder / f"preview-{i}.webp") for i, file in enumerate(previews)]
-    if not sizes:
-        sizes.append(_auto_preview(folder))
+    result = _scan_upload(folder,name,size,digest,previews)
+    sizes = result["previewSizes"]
     # The credential or primary bot installation can be revoked while a slow body is arriving.
     try:
         latest = current_user(request)
@@ -435,6 +368,8 @@ def _store_submission(pack_id, request, actor, data, archive, previews):
         conn.executemany("INSERT INTO pack_worlds(pack_id,world_id) VALUES(?,?)", [(pack_id,w) for w in data["worlds"]])
         conn.execute("INSERT INTO media VALUES(?,?,?,?,?,?,?)",
                      (pack_id, name, size, digest, cover, json.dumps(sizes), size + sum(sizes)))
+        from . import attestation
+        attestation.record(conn,pack_id,digest,result["previewHashes"],result["reviewItems"],result["scan"])
         conn.execute("""INSERT INTO media_submission_keys(user_id,key_hash,pack_id)
             SELECT user_id,key_hash,upload_id FROM media_pending_keys WHERE upload_id=?""", (pack_id,))
         conn.execute("DELETE FROM media_uploads WHERE id=?", (pack_id,))
@@ -509,6 +444,8 @@ def _media_read(request, pack_id, index):
         if not row or not row["stored_bytes"] or not db.can_read_pack(role, actor["id"], row):
             raise HTTPException(404, "文件不存在")
         staff_transfer = row["status"] != "approved" and row["author_id"] != actor["id"]
+        from . import attestation
+        proof = attestation.require(conn,pack_id)
         is_archive = index is None
         if is_archive:
             size, filename = row["archive_bytes"], "archive.zip"
@@ -541,10 +478,26 @@ def _media_read(request, pack_id, index):
     if is_archive:
         headers["Content-Disposition"] = "attachment; filename=avatar.zip; filename*=UTF-8''" + quote(row["archive_name"], safe="")
         headers["X-Archive-SHA256"] = row["sha256"]
-    elif row["status"] == "approved":
-        headers["Cache-Control"] = "private, max-age=1800"
-    return _download_response(path, headers, stream_id, is_archive and row["status"] == "approved",
-                              "application/zip" if is_archive else "image/webp", staff_transfer)
+    # Verification may involve 2 GiB. Hold a stream slot, not a SQLite write lock.
+    stream = None
+    try:
+        expected = proof["sha256"] if is_archive else proof["previewHashes"][index]
+        stream = _open_verified(path,size,expected)
+        with connect() as conn:
+            latest=conn.execute("SELECT status,author_id FROM packs WHERE id=?", (pack_id,)).fetchone()
+            if (not latest or latest["status"]!=row["status"] or
+                not db.can_read_pack(db.current_role(conn,actor["id"]),actor["id"],latest) or
+                not conn.execute("SELECT 1 FROM media_streams WHERE id=?",(stream_id,)).fetchone()):
+                raise HTTPException(404,"文件访问权已失效")
+            if attestation.require(conn,pack_id)["binding"] != proof["binding"]:
+                raise HTTPException(409,"扫描记录已改变，请重试")
+        return _download_response(stream, headers, stream_id, is_archive and row["status"] == "approved",
+                                  "application/zip" if is_archive else "image/webp", staff_transfer)
+    except BaseException:
+        if stream:
+            stream.close()
+        _close_stream(stream_id,False)
+        raise
 
 
 def _schedule_chunk(stream_id, size):
@@ -584,7 +537,7 @@ def _check_staff_transfer(stream_id):
             raise RuntimeError("Private review transfer no longer authorized")
 
 
-def _download_response(path, headers, stream_id, count_download, media_type, staff_transfer=False):
+def _download_response(stream, headers, stream_id, count_download, media_type, staff_transfer=False):
     sent = False
     speed = limit("EGRESS_KIB_S", 512)
     chunk_size = min(CHUNK, speed*1024) if speed else MIB
@@ -592,7 +545,7 @@ def _download_response(path, headers, stream_id, count_download, media_type, sta
     async def chunks():
         nonlocal sent
         renew = 0
-        async with await anyio.open_file(path, "rb") as file:
+        async with anyio.wrap_file(stream) as file:
             while buf := await file.read(chunk_size):
                 if speed or time.monotonic() >= renew:
                     delay = await anyio.to_thread.run_sync(_schedule_chunk, stream_id, len(buf))
@@ -601,6 +554,9 @@ def _download_response(path, headers, stream_id, count_download, media_type, sta
                     renew = time.monotonic()+60
                 if staff_transfer:
                     await anyio.to_thread.run_sync(_check_staff_transfer, stream_id)
+                from . import attestation
+                if attestation._stamp(os.fstat(stream.fileno())) != stream.verified_stamp:
+                    raise RuntimeError("Media changed after verification")
                 yield buf
         sent = True
 
@@ -609,6 +565,7 @@ def _download_response(path, headers, stream_id, count_download, media_type, sta
             try:
                 await super().__call__(scope, receive, send)
             finally:
+                stream.close()
                 with anyio.CancelScope(shield=True):
                     await anyio.to_thread.run_sync(_close_stream, stream_id, count_download and sent)
 

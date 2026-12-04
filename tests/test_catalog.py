@@ -35,7 +35,10 @@ def as_user(subject):
 
 
 def test_moderation_and_attribution(client, monkeypatch):
-    monkeypatch.setattr("server.media.review_items", lambda c,pid: [{"id":"archive"}])
+    monkeypatch.setattr("server.attestation.require", lambda c,pid: {
+        "reviewItems":[{"id":"archive","label":"test"}],"binding":"fixture",
+        "required":1,"sha256":"fixture","metadata":{"author_id":"maker"}})
+    monkeypatch.setattr("server.attestation.verify_media",lambda pid,proof: {})
     member, owner, bot = map(as_user,("visitor","owner","reviewbot"))
     assert client.get("/api/packs").status_code == 401
     assert client.get("/api/packs/b",headers=member).status_code == 404

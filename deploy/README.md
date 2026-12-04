@@ -75,3 +75,11 @@ curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:18477/api/health
 ```bash
 systemctl disable --now avatar-workshop.service
 ```
+
+## Required upload isolation
+
+Uploads require Linux Landlock ABI 3+, libseccomp.so.2 and an offline ClamAV 1.5 library. Build deploy/av.c as /opt/avatar-workshop/av/av.so with -shared -fPIC -lclamav and a trusted library search path. Install the vendor trust anchors in /opt/avatar-workshop/av/etc/clamav/certs. A separate unprivileged Freshclam job must maintain official signed main.cvd and daily.cvd in /var/lib/workshop-av-db with ScriptedUpdates and Bytecode disabled. Allow the app only read access to the engine and signatures. An expired daily build (seven days), failed self-test or unavailable isolation blocks new submissions.
+
+Keep upload concurrency at one. Run the application under systemd with private temporary storage, no capabilities, a 3 GiB memory limit and no executable mounts for the state and temporary directories. Use a private TLS listener, a pinned upstream certificate and a loopback-only reverse tunnel for a separate ingress host. Keep SQLite, media and OIDC credentials on the application host. Run python -m deploy.security_drill from a disposable Linux service before switching traffic. The standalone install.sh does not provision these prerequisites or the tunnel.
+
+Each submission starts three restricted processes in sequence. Archive validation, raw antivirus matching and preview decoding have separate address spaces. They share the host kernel. Matching uses 32 MiB windows with 64 KiB overlap on expanded entries and supplied previews. It does not implement recursive antivirus unpacking or whole-file matching on large files. Review scripts statically. Do not run untrusted code in the reviewer or server environment.

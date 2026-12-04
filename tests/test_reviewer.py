@@ -41,7 +41,7 @@ def grant(http,target,role,actor="boss",**extra):
 def submit(http,subject):
     arc,img=io.BytesIO(),io.BytesIO()
     with zipfile.ZipFile(arc,"w") as z:
-        z.writestr("figure.json","{}")
+        z.writestr("sample.json","{}")
     Image.new("RGB",(4,4)).save(img,"PNG")
     metadata=dict(title="Draft",description="Private test",originalAuthor="Original",source="Original",terms="CC0",
                   redistributionConfirmed=True,termsAccepted=True,termsVersion=terms.VERSION,worlds=["figure"])

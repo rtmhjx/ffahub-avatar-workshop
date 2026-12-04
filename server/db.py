@@ -94,6 +94,8 @@ def initialize():
         c.executemany("INSERT OR IGNORE INTO worlds VALUES(?,?,?,?,NULL)",worlds)
         auth.init_db(c)
         media.init_db(c)
+        from . import attestation
+        attestation.init_db(c)
 
 
 def identity(request):

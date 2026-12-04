@@ -85,12 +85,12 @@ def test_submission_key_replays_after_deletion_and_is_scoped(shop):
 def test_concurrent_identical_key_reports_in_flight(shop, monkeypatch):
     client, connect = shop
     entered, release = Event(), Event()
-    save = media._save_preview
+    save = media._run_worker
     def paused(*args):
         entered.set()
         assert release.wait(timeout=8)
         return save(*args)
-    monkeypatch.setattr(media, "_save_preview", paused)
+    monkeypatch.setattr(media, "_run_worker", paused)
     with ThreadPoolExecutor(max_workers=1) as worker:
         pending = worker.submit(submit, client, key="same")
         try:
@@ -124,7 +124,7 @@ def test_private_review_and_public_count(shop):
     with connect() as db:
         assert db.execute("SELECT count(*) FROM downloads").fetchone()[0] == 0
         assert media.describe(db, pack_id)["sha256"] == hashlib.sha256(data).hexdigest()
-        db.execute("UPDATE packs SET status='approved'")
+        publish_fixture(db)
     public = client.get(path + "/download", headers=headers("reader"))
     assert public.status_code == 200 and public.content == data
     with connect() as db:
@@ -145,7 +145,7 @@ def test_invalid_submission_frees_all_staging(shop, args):
 @pytest.mark.parametrize("change,expected", [("revoked",401),("route_changed",403),("switch_subject",403),("hub_offline",503)])
 def test_submission_rechecks_after_media_validation(shop, monkeypatch, change, expected):
     client, connect = shop
-    validate_preview = media._save_preview
+    validate_preview = media._run_worker
     principal = media.current_user
     def after_preview(*args):
         size = validate_preview(*args)
@@ -155,7 +155,7 @@ def test_submission_rechecks_after_media_validation(shop, monkeypatch, change, e
             raise HTTPException(expected, "fixture authorization change")
         monkeypatch.setattr(media, "current_user", changed)
         return size
-    monkeypatch.setattr(media, "_save_preview", after_preview)
+    monkeypatch.setattr(media, "_run_worker", after_preview)
     assert submit(client).status_code == expected
     assert not any(media.storage().iterdir())
     with connect() as db:
@@ -168,7 +168,7 @@ def test_concurrent_download_quota_and_reclaim(shop, monkeypatch):
     monkeypatch.setenv("WORKSHOP_DOWNLOADS_PER_DAY", "1")
     pack_id = submit(client).json()["id"]
     with connect() as db:
-        db.execute("UPDATE packs SET status='approved'")
+        publish_fixture(db)
     path = f"/api/packs/{pack_id}/download"
     with ThreadPoolExecutor(max_workers=2) as pool:
         tasks = [pool.submit(client.get, path, headers=headers("reader")) for _ in range(2)]
@@ -190,7 +190,7 @@ def test_disconnect_charges_reserved_budget_without_counting_completed_download(
     client, connect = shop
     pack_id = submit(client).json()["id"]
     with connect() as db:
-        db.execute("UPDATE packs SET status='approved'")
+        publish_fixture(db)
     scope = {"type": "http", "method": "GET", "asgi": {"spec_version": "2.4"},
              "headers": [(b"x-test-principal", b"reader")]}
     response = media.download(Request(scope), pack_id)
@@ -250,8 +250,8 @@ def test_plain_file_is_lossless_with_distributed_digest_and_review_list(shop):
         assert info["archiveName"]=="星星.glb.zip"
         assert info["archiveSize"]==len(response.content)
         assert info["sha256"]==hashlib.sha256(response.content).hexdigest()
-        assert [e["id"] for e in media.review_items(c,pid)]==["archive","preview-0","file-0"]
-        assert media.review_items(c,pid)[-1]["label"]=="星星.glb"
+        assert media.review_items(c,pid)[0]["id"].startswith("archive-")
+        assert file_labels(c,pid)[0]=="星星.glb"
 
 
 def test_cover_choice_external_root_manifest_unique_logo_or_single_raster(shop):
@@ -344,7 +344,7 @@ def test_real_shenshen_assets_without_external_previews(shop):
         with db.connect() as c:
             stored=media.describe(c,pid)
             assert stored["archiveSize"]==len(data) and stored["sha256"]==hashlib.sha256(data).hexdigest()
-            assert [e["label"] for e in media.review_items(c,pid)[2:]]==labels
+            assert file_labels(c,pid)==labels
         with Image.open(io.BytesIO(_preview_bytes(shop,pid))) as raster:
             assert raster.size==expected.size and raster.format=="WEBP"
 
@@ -353,7 +353,7 @@ def test_egress_unlimited_ignores_previous_clock_and_preserves_accounting(shop,m
     monkeypatch.setenv("WORKSHOP_EGRESS_KIB_S","0")
     pid=_post_asset(shop[0],"test.txt",b"plain").json()["id"]
     with db.connect() as c:
-        c.execute("UPDATE packs SET status='approved'")
+        publish_fixture(c)
         c.execute("UPDATE media_clock SET next_send=unixepoch()+60")
     result=shop[0].get(f"/api/packs/{pid}/download",headers=headers("reader"))
     assert result.status_code==200
@@ -424,8 +424,8 @@ def test_streamed_exact_two_gib_file_over_loopback(shop,monkeypatch):
                 with db.connect() as c:
                     item=media.describe(c,pid)
                     assert size<item["archiveSize"]<=size+media.WRAP_OVERHEAD
-                    assert media.review_items(c,pid)[-1]["label"]=="asset.bin"
-                    c.execute("UPDATE packs SET status='approved' WHERE id=?",(pid,))
+                    assert file_labels(c,pid)[0]=="asset.bin"
+                    publish_fixture(c)
                 length=0
                 digest=hashlib.sha256()
                 with http.stream("GET",url+"/"+pid+"/download",headers=headers("reader")) as response:
@@ -442,3 +442,20 @@ def test_streamed_exact_two_gib_file_over_loopback(shop,monkeypatch):
             with db.connect() as c:
                 c.execute("UPDATE packs SET status='deleted'")
             media.reclaim()
+
+def file_labels(c,pid):
+    return [v["label"].removesuffix(" （脚本或活动内容）") for v in media.review_items(c,pid)
+            if v["id"].startswith("file-")]
+
+
+def publish_fixture(c):
+    # Media-only fixtures seed matching publication votes. Real approval is
+    # exercised through the HTTP API in test_reviewer.
+    from server import attestation
+    c.execute("INSERT OR IGNORE INTO users VALUES('second','second','bot','admin')")
+    for pid, in c.execute("SELECT id FROM packs WHERE status='pending'").fetchall():
+        proof=attestation.require(c,pid)
+        for subject in ["review","second"][:proof["required"]]:
+            c.execute("INSERT INTO review_votes(pack_id,subject,binding) VALUES(?,?,?)",
+                      (pid,subject,proof["binding"]))
+        c.execute("UPDATE packs SET status='approved' WHERE id=?",(pid,))

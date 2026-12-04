@@ -15,3 +15,7 @@
 - 投稿和发表评论时可以携带 Idempotency-Key 请求头，同一 FFA 主体重试同一次投递应复用该键。每次新操作分配新键，如 crypto.randomUUID()。评论键接受 1–128 位英数、点、下划线和短横线。
 - 投稿键接受 1–128 位英数、点、下划线、冒号和短横线。首次保存为 201；重复投递返回 200 和原稿当前状态；并行处理中的同键请求返回 409 和 Retry-After。退回、下架会回收文件，保留投稿记录和审核结果。
 - 已知当前账号的页面可通过 X-Workshop-Subject 请求头附上此前从 /api/me 读到的 id；受保护业务接口核对已验证主体，遇到换号返回 409，避免旧标签页把草稿提交到新账号。
+
+## Publication evidence
+
+Review clients must echo the current reviewItems IDs, including the archive binding. Active content requires two distinct authorized subjects other than the submitter. Revoking staff access invalidates outstanding votes. A client that sends acceptPending=true can display the pending state returned after the first vote. Older clients receive HTTP 409 with an explanation after that vote is recorded. Repeating a vote cannot count twice. A missing scan or changed file blocks publication and delivery. Legacy works without evidence must be submitted again.
