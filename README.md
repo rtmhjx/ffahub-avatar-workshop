@@ -26,3 +26,13 @@
 在源码目录执行 `npm run pack:world` 重新打包。执行 `npm run verify:world` 可在临时目录离线安装该包，逐字节核对工坊的 World 文件，加载面板和运行端，并打印安装包的 SHA-256。
 
 [HTTP 接口](API.md)给出市场、投稿和审核的请求与响应。运行 `python -m pytest -q` 验证后端，运行 `npm test` 验证 World。包含 FFAHub、桌宠扫描与 FastAPI 的隔离联调需要相应源码与依赖，测试项会注明跳过原因。
+
+浏览器验收需要后端依赖与本地扫描环境。安装 Playwright 和配套的 Chromium 后，在 Linux 运行以下命令。也可以把 `WORKSHOP_TEST_BROWSER` 设为本机 Chrome 或 Edge 可执行文件的绝对路径。
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium --only-shell
+WORKSHOP_TEST_BROWSER=bundled python -m pytest -q tests/test_web_sessions.py
+```
+
+文件提交会等后端完成检查。测试为每次提交保留 90 秒响应时间，其余交互沿用原有的短超时。未设置变量时跳过浏览器验收。

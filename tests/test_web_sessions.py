@@ -1,4 +1,4 @@
-"""Browser acceptance of account changes and stale replies. Set WORKSHOP_TEST_BROWSER to Chrome/Edge."""
+"""Browser acceptance of account changes and stale replies. Use bundled Playwright Chromium or a local Chrome/Edge."""
 
 import os
 import socket
@@ -11,6 +11,10 @@ from fastapi import FastAPI
 
 from server import auth, db
 from server.app import app
+
+# The upload response includes the server's file inspection. Keep normal UI
+# assertions fast, but give the real scanner time to load its local database.
+SUBMISSION_RESPONSE_TIMEOUT_MS = 90_000
 
 
 @pytest.mark.skipif(not os.getenv("WORKSHOP_TEST_BROWSER"), reason="requires Playwright and a browser binary")
@@ -46,7 +50,8 @@ def test_cross_tab_account_switch(tmp_path,monkeypatch):
                     break
                 time.sleep(0.03)
             with sync_playwright() as pw:
-                browser=pw.chromium.launch(executable_path=os.environ["WORKSHOP_TEST_BROWSER"])
+                executable = os.environ["WORKSHOP_TEST_BROWSER"]
+                browser = pw.chromium.launch(executable_path=None if executable == "bundled" else executable)
                 pending=check_file_submission(browser,base,tmp_path)
                 check_live_agreement(browser,base)
                 ctx=browser.new_context()
@@ -166,7 +171,10 @@ def check_live_agreement(browser,base):
         summary.click()
         accepted.check()
         rights.check()
-        with page.expect_response(lambda resp: resp.url.endswith("/api/packs") and resp.request.method=="POST") as sent:
+        with page.expect_response(
+            lambda resp: resp.url.endswith("/api/packs") and resp.request.method == "POST",
+            timeout=SUBMISSION_RESPONSE_TIMEOUT_MS,
+        ) as sent:
             button.click()
         assert sent.value.status==201,sent.value.text()
         pack_id=sent.value.json()["id"]
@@ -317,7 +325,10 @@ def check_file_submission(browser,base,folder):
             summary.click()
             agreed.check()
             rights.check()
-            with page.expect_response(lambda r:r.url.endswith("/api/packs") and r.request.method=="POST") as sent:
+            with page.expect_response(
+                lambda resp: resp.url.endswith("/api/packs") and resp.request.method == "POST",
+                timeout=SUBMISSION_RESPONSE_TIMEOUT_MS,
+            ) as sent:
                 form.locator("[type=submit]").click()
             assert sent.value.status==201,sent.value.text()
             pid=sent.value.json()["id"]
