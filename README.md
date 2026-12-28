@@ -36,3 +36,12 @@ WORKSHOP_TEST_BROWSER=bundled python -m pytest -q tests/test_web_sessions.py
 ```
 
 文件提交会等后端完成检查。测试为每次提交保留 90 秒响应时间，其余交互沿用原有的短超时。未设置变量时跳过浏览器验收。
+
+要测试原生面板，在仓库根目录安装 Node 依赖，并使用带有后端依赖的 Python 解释器。下例只在本地安装 Playwright，不更新已提交的依赖清单。
+
+```sh
+npm ci --ignore-scripts
+npm install --ignore-scripts --no-save --package-lock=false playwright
+npx playwright install chromium --only-shell
+WORKSHOP_TEST_PYTHON="$(command -v python)" WORKSHOP_TEST_PLAYWRIGHT=playwright WORKSHOP_TEST_BROWSER=bundled node --test --test-concurrency=1 test/panel*.browser.test.mjs
+```

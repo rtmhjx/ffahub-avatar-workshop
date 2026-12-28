@@ -20,6 +20,9 @@ const png = Buffer.from(
 );
 const metaTitle = "面板原地提交测试";
 const enabled = { skip: !browserEnabled, timeout: 120000 };
+// Only submissions wait for file inspection. Ordinary clicks and page changes
+// still use the short UI timeout set by the fixture.
+const submissionTimeout = 90_000;
 
 async function acceptTerms(form) {
   const check = form.locator("[name=termsAccepted]");
@@ -209,11 +212,8 @@ test(
     assert.equal(await form.locator("[name=title]").inputValue(), metaTitle);
     assert.ok(await form.locator("[name=redistributionConfirmed]").isChecked());
     await form.getByRole("button", { name: "提交审核" }).click();
-    let submitted;
-    await until(async () => {
-      submitted = (await (await request("maker", "mine")).json()).items?.[0];
-      return submitted;
-    });
+    await p.locator("#mine").waitFor({ timeout: submissionTimeout });
+    const submitted = (await (await request("maker", "mine")).json()).items[0];
     assert.equal(submitted.coverIndex, 1);
     assert.equal(submitted.previewCount, 2);
     assert.equal(submitted.author.kind, "human");
@@ -359,11 +359,8 @@ test(
     await f.locator("[name=redistributionConfirmed]").check();
     await acceptTerms(f);
     await f.getByRole("button", { name: "提交审核" }).click();
-    let pack;
-    await until(async () => {
-      pack = (await (await request("maker", "mine")).json()).items[0];
-      return pack;
-    });
+    await page.locator("#mine").waitFor({ timeout: submissionTimeout });
+    const pack = (await (await request("maker", "mine")).json()).items[0];
     assert.equal(pack.previewCount, 1);
     assert.equal(pack.coverIndex, 0);
     const cover = await request("maker", "packs/" + pack.id + "/previews/0");
@@ -445,7 +442,7 @@ test(
     await acceptTerms(form);
     await form.locator("[name=redistributionConfirmed]").check();
     await form.locator("[type=submit]").click();
-    await form.waitFor({ state: "detached" });
+    await form.waitFor({ state: "detached", timeout: submissionTimeout });
     const mine = await (await request("maker", "mine")).json();
     assert.equal(mine.total, 1);
     assert.equal(mine.items[0].status, "pending");
@@ -477,7 +474,7 @@ test(
     async function send(f, title) {
       await f.locator("[name=redistributionConfirmed]").check();
       await f.locator("[type=submit]").click();
-      await p.locator("#mine").waitFor();
+      await p.locator("#mine").waitFor({ timeout: submissionTimeout });
       const list = await (await request("maker", "mine")).json();
       const pack = list.items.find((x) => x.title === title);
       assert.equal(pack.status, "pending");

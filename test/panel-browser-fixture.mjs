@@ -66,9 +66,13 @@ export async function browserFixture(t) {
   const { chromium } = createRequire(import.meta.url)(
     process.env.WORKSHOP_TEST_PLAYWRIGHT,
   );
+  const selectedBrowser = process.env.WORKSHOP_TEST_BROWSER;
   browser = await chromium.launch({
-    ...(process.env.WORKSHOP_TEST_BROWSER?.includes("/") || process.env.WORKSHOP_TEST_BROWSER?.includes("\\")
-      ? {executablePath:process.env.WORKSHOP_TEST_BROWSER} : {channel:process.env.WORKSHOP_TEST_BROWSER || "chrome"}),
+    ...(selectedBrowser === "bundled"
+      ? {}
+      : selectedBrowser?.includes("/") || selectedBrowser?.includes("\\")
+        ? { executablePath: selectedBrowser }
+        : { channel: selectedBrowser || "chrome" }),
     headless: true,
   });
 
